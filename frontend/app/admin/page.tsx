@@ -537,6 +537,19 @@ export default function AdminPanelPage() {
   const [adminPhone, setAdminPhone] = useState("");
   const [isAdminPhotoUploading, setIsAdminPhotoUploading] = useState(false);
 
+  // Volunteer Approval WhatsApp Settings & Modal states
+  const DEFAULT_VOL_WA_TEMPLATE =
+    "Hello {name} ,\n\nThank you for joining as a volunteer with Kanha Sarthi Foundation! Your application has been approved. Welcome to the team! ❤️";
+  const [volWaRecipientMode, setVolWaRecipientMode] = useState<"volunteer" | "custom">("volunteer");
+  const [volWaCustomNumber, setVolWaCustomNumber] = useState("+91 8287765159");
+  const [volWaMessageTemplate, setVolWaMessageTemplate] = useState(DEFAULT_VOL_WA_TEMPLATE);
+  const [showVolWaSettings, setShowVolWaSettings] = useState(false);
+  const [isSavingVolWaSettings, setIsSavingVolWaSettings] = useState(false);
+  const [waApprovalModalApp, setWaApprovalModalApp] = useState<VolunteerApplication | null>(null);
+  const [waApprovalTargetPhone, setWaApprovalTargetPhone] = useState("");
+  const [waApprovalMessageText, setWaApprovalMessageText] = useState("");
+  const [isApprovingWithWa, setIsApprovingWithWa] = useState(false);
+
   // Verify Admin session strictly via server HttpOnly cookie on mount
   useEffect(() => {
     if (isSessionExpired()) {
@@ -653,6 +666,19 @@ export default function AdminPanelPage() {
         const res = await fetch('/api/volunteer', { cache: 'no-store' });
         const data = await res.json();
         setVolApps(Array.isArray(data) ? data : []);
+        try {
+          const waRes = await fetch('/api/volunteer/approval-settings', { cache: 'no-store' });
+          if (waRes.ok) {
+            const waData = await waRes.json();
+            if (waData?.success && waData.settings) {
+              setVolWaRecipientMode(waData.settings.recipient_mode === "custom" ? "custom" : "volunteer");
+              setVolWaCustomNumber(waData.settings.custom_whatsapp_number || "+91 8287765159");
+              setVolWaMessageTemplate(waData.settings.message_template || DEFAULT_VOL_WA_TEMPLATE);
+            }
+          }
+        } catch (waErr) {
+          console.warn("Could not load WhatsApp approval settings:", waErr);
+        }
       } else if (activeTab === "Tasks") {
         const res = await fetch('/api/volunteer/tasks', { cache: 'no-store' });
         const data = await res.json();
@@ -1634,33 +1660,115 @@ export default function AdminPanelPage() {
     }
   };
 
-  const handleApproveApp = async (app: VolunteerApplication) => {
+  const formatWhatsAppNumberDigits = (rawPhone: string) => {
+    const digits = String(rawPhone || "").replace(/\D/g, "");
+    if (!digits) return "";
+    if (digits.length === 10) return `91${digits}`;
+    if (digits.length === 11 && digits.startsWith("0")) return `91${digits.slice(1)}`;
+    return digits;
+  };
+
+  const renderVolWaTemplate = (template: string, app: VolunteerApplication) => {
+    return (template || DEFAULT_VOL_WA_TEMPLATE)
+      .replace(/\{name\}/gi, app.name || "Volunteer")
+      .replace(/\{phone\}/gi, app.phone || "N/A")
+      .replace(/\{email\}/gi, app.email || "N/A")
+      .replace(/\{city\}/gi, app.city || "N/A")
+      .replace(/\{skills\}/gi, (app.skills || []).join(", ") || "General");
+  };
+
+  const handleOpenWhatsAppApprovalModal = (app: VolunteerApplication) => {
+    const defaultPhone =
+      volWaRecipientMode === "custom"
+        ? (volWaCustomNumber || app.phone || "")
+        : (app.phone || volWaCustomNumber || "");
+    setWaApprovalTargetPhone(defaultPhone);
+    setWaApprovalMessageText(renderVolWaTemplate(volWaMessageTemplate, app));
+    setWaApprovalModalApp(app);
+  };
+
+  const handleSaveVolWaSettings = async () => {
+    setIsSavingVolWaSettings(true);
     try {
-      const res = await fetch('/api/volunteer/approve', {
+      const res = await fetch('/api/volunteer/approval-settings', {
         method: 'POST',
         headers: getAdminAuthHeaders(),
-        body: JSON.stringify({ id: app.id })
+        credentials: 'include',
+        body: JSON.stringify({
+          recipient_mode: volWaRecipientMode,
+          custom_whatsapp_number: volWaCustomNumber,
+          message_template: volWaMessageTemplate,
+        }),
       });
       const data = await res.json();
       if (data.success) {
-        triggerAlert(`Application for ${app.name} approved! Redirecting to WhatsApp (+91 8287765159)...`);
+        triggerAlert("WhatsApp approval number & message template saved!");
+        setShowVolWaSettings(false);
+      } else {
+        triggerAlert(data.error || "Failed to save WhatsApp settings.");
+      }
+    } catch {
+      triggerAlert("Error saving WhatsApp approval settings.");
+    } finally {
+      setIsSavingVolWaSettings(false);
+    }
+  };
+
+  const handleApproveApp = async (app: VolunteerApplication, openWhatsApp = true, overridePhone?: string, overrideMessage?: string) => {
+    setIsApprovingWithWa(true);
+    try {
+      let approvalSucceeded = app.status === "Approved";
+      if (!approvalSucceeded) {
+        const res = await fetch('/api/volunteer/approve', {
+          method: 'POST',
+          headers: getAdminAuthHeaders(),
+          credentials: 'include',
+          body: JSON.stringify({ id: app.id })
+        });
+        const data = await res.json();
+        if (!data.success) {
+          triggerAlert(data.error || "Approval failed.");
+          return;
+        }
+        approvalSucceeded = true;
+      }
+
+      if (approvalSucceeded) {
+        setWaApprovalModalApp(null);
         fetchData();
 
-        // Redirect to WhatsApp +91 8287765159 with approved volunteer message
-        const msg = encodeURIComponent(
-          `Hello Kanha Sarthi Foundation! 🙏\n\nVolunteer Approved ✅\nName: ${app.name}\nPhone: ${app.phone || 'N/A'}\nEmail: ${app.email || 'N/A'}\nCity: ${app.city || 'N/A'}\nSkills: ${(app.skills || []).join(', ') || 'General'}\n\nThank you for joining Kanha Sarthi Foundation! Welcome to the team! ❤️`
-        );
-        const waUrl = `https://wa.me/918287765159?text=${msg}`;
-        const popup = window.open(waUrl, '_blank', 'noopener,noreferrer');
-        if (!popup) {
-          window.location.href = waUrl;
+        if (openWhatsApp) {
+          const targetRaw = overridePhone !== undefined
+            ? overridePhone
+            : (volWaRecipientMode === "custom" ? (volWaCustomNumber || app.phone || "") : (app.phone || volWaCustomNumber || ""));
+          const digits = formatWhatsAppNumberDigits(targetRaw);
+          const finalText = overrideMessage !== undefined ? overrideMessage : renderVolWaTemplate(volWaMessageTemplate, app);
+
+          if (!digits) {
+            triggerAlert(`Approved ${app.name}, but no valid WhatsApp phone number was provided.`);
+            return;
+          }
+
+          triggerAlert(
+            app.status === "Approved"
+              ? `Opening WhatsApp for ${app.name} (+${digits})...`
+              : `Application for ${app.name} approved! Opening WhatsApp (+${digits})...`
+          );
+
+          const waUrl = `https://wa.me/${digits}?text=${encodeURIComponent(finalText)}`;
+          const popup = window.open(waUrl, '_blank', 'noopener,noreferrer');
+          if (!popup) {
+            window.location.href = waUrl;
+          }
+        } else {
+          triggerAlert(`Application for ${app.name} approved!`);
         }
-      } else {
-        triggerAlert(data.error || "Approval failed.");
       }
     } catch (error) {
       console.error("Approve error:", error);
       triggerAlert("Error approving application.");
+    } finally {
+      setIsApprovingWithWa(false);
     }
   };
 
@@ -3140,7 +3248,115 @@ export default function AdminPanelPage() {
             )}
 
             {activeTab === "Applications" && (
-              <table className="min-w-full divide-y divide-zinc-800 text-left">
+              <div>
+                {/* Admin Configurable WhatsApp Approval Message & Number Settings */}
+                <div className="mb-4 bg-zinc-900/70 border border-emerald-900/40 rounded-2xl p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <p className="text-xs font-black uppercase tracking-wider text-emerald-400">
+                        💬 Volunteer Approval WhatsApp Settings
+                      </p>
+                      <p className="text-[11px] text-zinc-400 mt-0.5">
+                        Target:{" "}
+                        <span className="text-white font-bold">
+                          {volWaRecipientMode === "volunteer"
+                            ? "Volunteer's Registered Phone"
+                            : `Custom Number (${volWaCustomNumber || "Not set"})`}
+                        </span>
+                        {" · "}You can also edit the number & message right before sending.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowVolWaSettings((v) => !v)}
+                      className="px-3.5 py-1.5 rounded-xl bg-emerald-950/60 hover:bg-emerald-900/60 border border-emerald-700/40 text-emerald-300 text-xs font-bold cursor-pointer transition-colors"
+                    >
+                      {showVolWaSettings ? "Hide Settings ▲" : "⚙️ Edit WhatsApp No. & Message"}
+                    </button>
+                  </div>
+
+                  {showVolWaSettings && (
+                    <div className="mt-4 pt-4 border-t border-zinc-800 grid grid-cols-1 md:grid-cols-2 gap-4">
+                      <div className="space-y-3">
+                        <div>
+                          <label className="block text-[11px] font-bold uppercase tracking-wider text-zinc-400 mb-1.5">
+                            Send WhatsApp Redirect To
+                          </label>
+                          <div className="grid grid-cols-2 gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setVolWaRecipientMode("volunteer")}
+                              className={`px-3 py-2 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
+                                volWaRecipientMode === "volunteer"
+                                  ? "bg-[#1E4D2B] border-emerald-500 text-white"
+                                  : "bg-zinc-950 border-zinc-800 text-zinc-400 hover:text-white"
+                              }`}
+                            >
+                              Volunteer&apos;s Phone
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setVolWaRecipientMode("custom")}
+                              className={`px-3 py-2 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
+                                volWaRecipientMode === "custom"
+                                  ? "bg-[#1E4D2B] border-emerald-500 text-white"
+                                  : "bg-zinc-950 border-zinc-800 text-zinc-400 hover:text-white"
+                              }`}
+                            >
+                              Custom WhatsApp No.
+                            </button>
+                          </div>
+                        </div>
+
+                        <div>
+                          <label className="block text-[11px] font-bold uppercase tracking-wider text-zinc-400 mb-1.5">
+                            {volWaRecipientMode === "custom"
+                              ? "Custom WhatsApp Number (with country code)"
+                              : "Fallback WhatsApp Number (if volunteer phone missing)"}
+                          </label>
+                          <input
+                            type="text"
+                            value={volWaCustomNumber}
+                            onChange={(e) => setVolWaCustomNumber(e.target.value)}
+                            placeholder="+91 8287765159"
+                            className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-950 border border-zinc-800 text-sm text-white focus:border-emerald-500 outline-none"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="space-y-2">
+                        <label className="block text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+                          Approval Message Template
+                        </label>
+                        <textarea
+                          rows={4}
+                          value={volWaMessageTemplate}
+                          onChange={(e) => setVolWaMessageTemplate(e.target.value)}
+                          placeholder={DEFAULT_VOL_WA_TEMPLATE}
+                          className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-950 border border-zinc-800 text-xs text-white focus:border-emerald-500 outline-none leading-relaxed"
+                        />
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <p className="text-[10px] text-zinc-500">
+                            Placeholders: <code className="text-emerald-400">{"{name}"}</code>,{" "}
+                            <code className="text-emerald-400">{"{phone}"}</code>,{" "}
+                            <code className="text-emerald-400">{"{city}"}</code>,{" "}
+                            <code className="text-emerald-400">{"{email}"}</code>
+                          </p>
+                          <button
+                            type="button"
+                            disabled={isSavingVolWaSettings}
+                            onClick={handleSaveVolWaSettings}
+                            className="px-4 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                          >
+                            {isSavingVolWaSettings ? "Saving..." : "Save WhatsApp Settings"}
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                <table className="min-w-full divide-y divide-zinc-800 text-left">
                 <thead>
                   <tr className="bg-zinc-900/60 text-zinc-400 text-xs font-black uppercase tracking-wider">
                     <th className="px-6 py-4">Applicant</th>
@@ -3239,15 +3455,14 @@ export default function AdminPanelPage() {
                               <span className="px-3 py-1 bg-emerald-950/30 text-emerald-450 border border-emerald-900/40 rounded-lg text-xs font-bold">
                                 Approved ✅
                               </span>
-                              <a
-                                href={`https://wa.me/918287765159?text=${encodeURIComponent(`Hello Kanha Sarthi Foundation! 🙏\n\nApproved Volunteer: ${app.name}\nPhone: ${app.phone || 'N/A'}\nCity: ${app.city || 'N/A'}`)}`}
-                                target="_blank"
-                                rel="noopener noreferrer"
+                              <button
+                                type="button"
+                                onClick={() => handleOpenWhatsAppApprovalModal(app)}
                                 className="px-2.5 py-1 bg-[#1E4D2B] hover:bg-[#15381E] text-white font-black uppercase rounded text-[10px] cursor-pointer shadow-md"
-                                title="Send WhatsApp message to +91 8287765159"
+                                title="Edit WhatsApp number/message and send on WhatsApp"
                               >
                                 💬 WhatsApp
-                              </a>
+                              </button>
                               <button
                                 onClick={() => handleOpenAssignTaskModal(app)}
                                 className="px-2.5 py-1 bg-amber-500 hover:bg-amber-600 text-black font-black uppercase rounded text-[10px] cursor-pointer shadow-md"
@@ -3283,7 +3498,8 @@ export default function AdminPanelPage() {
                             </div>
                           ) : (
                             <button
-                              onClick={() => handleApproveApp(app)}
+                              type="button"
+                              onClick={() => handleOpenWhatsAppApprovalModal(app)}
                               className="px-3 py-1 bg-emerald-650 hover:bg-emerald-700 text-white font-bold rounded text-xs cursor-pointer"
                             >
                               Approve
@@ -3297,6 +3513,7 @@ export default function AdminPanelPage() {
                   ))}
                 </tbody>
               </table>
+              </div>
             )}
 
             {activeTab === "Tasks" && (
@@ -8018,6 +8235,121 @@ export default function AdminPanelPage() {
           </div>
         )}
       </AnimatePresence>
+
+      {/* Approve & Send Customizable WhatsApp Modal */}
+      {waApprovalModalApp && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-lg rounded-2xl bg-[#101412] border border-zinc-800 shadow-2xl overflow-hidden">
+            <div className="px-6 py-4 border-b border-zinc-800 flex items-center justify-between bg-zinc-900/60">
+              <div>
+                <h3 className="text-base font-black text-white">
+                  {waApprovalModalApp.status === "Approved"
+                    ? `Send WhatsApp to ${waApprovalModalApp.name}`
+                    : `Approve Volunteer & Send WhatsApp`}
+                </h3>
+                <p className="text-xs text-zinc-400 mt-0.5">
+                  Customize the WhatsApp number and message before redirecting.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setWaApprovalModalApp(null)}
+                className="text-zinc-400 hover:text-white text-xl font-bold px-2 cursor-pointer"
+              >
+                ×
+              </button>
+            </div>
+
+            <div className="p-6 space-y-4">
+              <div>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="text-xs font-bold uppercase tracking-wider text-zinc-400">
+                    WhatsApp Number
+                  </label>
+                  <div className="flex items-center gap-2 text-[11px]">
+                    {waApprovalModalApp.phone && (
+                      <button
+                        type="button"
+                        onClick={() => setWaApprovalTargetPhone(waApprovalModalApp.phone || "")}
+                        className="text-emerald-400 hover:underline font-bold cursor-pointer"
+                      >
+                        Use Volunteer No. ({waApprovalModalApp.phone})
+                      </button>
+                    )}
+                    {volWaCustomNumber && (
+                      <button
+                        type="button"
+                        onClick={() => setWaApprovalTargetPhone(volWaCustomNumber)}
+                        className="text-amber-400 hover:underline font-bold cursor-pointer"
+                      >
+                        Use Admin Custom No.
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <input
+                  type="text"
+                  value={waApprovalTargetPhone}
+                  onChange={(e) => setWaApprovalTargetPhone(e.target.value)}
+                  placeholder="+91 9876543210"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-950 border border-zinc-800 text-sm text-white focus:border-emerald-500 outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold uppercase tracking-wider text-zinc-400 mb-1.5">
+                  WhatsApp Message
+                </label>
+                <textarea
+                  rows={5}
+                  value={waApprovalMessageText}
+                  onChange={(e) => setWaApprovalMessageText(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-950 border border-zinc-800 text-sm text-white focus:border-emerald-500 outline-none leading-relaxed"
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center justify-end gap-2.5 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setWaApprovalModalApp(null)}
+                  className="px-4 py-2 rounded-xl border border-zinc-700 text-zinc-300 text-xs font-bold hover:bg-zinc-900 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                {waApprovalModalApp.status !== "Approved" && (
+                  <button
+                    type="button"
+                    disabled={isApprovingWithWa}
+                    onClick={() => handleApproveApp(waApprovalModalApp, false)}
+                    className="px-4 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                  >
+                    Approve Only
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={isApprovingWithWa}
+                  onClick={() =>
+                    handleApproveApp(
+                      waApprovalModalApp,
+                      true,
+                      waApprovalTargetPhone,
+                      waApprovalMessageText
+                    )
+                  }
+                  className="px-5 py-2 rounded-xl bg-[#1E4D2B] hover:bg-[#15381E] text-white text-xs font-black uppercase tracking-wider cursor-pointer shadow-lg disabled:opacity-50"
+                >
+                  {isApprovingWithWa
+                    ? "Processing..."
+                    : waApprovalModalApp.status === "Approved"
+                      ? "💬 Send on WhatsApp →"
+                      : "✅ Approve & Send WhatsApp →"}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
     </div>
   );
