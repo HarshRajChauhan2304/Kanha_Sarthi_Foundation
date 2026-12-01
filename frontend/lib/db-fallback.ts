@@ -22,35 +22,61 @@ export function getFallbackPath(fallbackFile: string): string {
 
 /**
  * Universal cloud-safe fallback reader.
- * 1. Checks memory cache.
- * 2. Downloads from Supabase Storage `uploads/data/${fallbackFile}`.
+ * 1. Always downloads latest from Supabase Storage `uploads/data/${fallbackFile}` (cache-busted, prevents stale multi-Lambda overwrites).
+ * 2. Falls back to in-memory cache if storage is temporarily unreachable.
  * 3. Falls back to local filesystem.
  * 4. Falls back to defaultData.
  */
 export async function getResilientData<T = any>(fallbackFile: string, defaultData: T = [] as any): Promise<T> {
   const cacheKey = `data/${fallbackFile}`;
+  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || "https://cwpfhfcxpeqiihiqxqtu.supabase.co";
+  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
-  // 1. Check in-memory cache
-  if (memoryFallbackCache[cacheKey]) {
-    return memoryFallbackCache[cacheKey] as T;
-  }
-
-  // 2. Try Supabase Storage (cloud safe across Vercel and all deployments)
+  // 1. Always try uncached authenticated Supabase Storage download first (single cloud source of truth across serverless instances)
   try {
-    const { data, error } = await supabaseAdmin.storage
-      .from('uploads')
-      .download(`data/${fallbackFile}`);
+    if (supabaseUrl && serviceKey) {
+      const storageRes = await fetch(
+        `${supabaseUrl}/storage/v1/object/authenticated/uploads/data/${fallbackFile}?t=${Date.now()}`,
+        {
+          method: 'GET',
+          headers: {
+            apikey: serviceKey,
+            Authorization: `Bearer ${serviceKey}`,
+            'Cache-Control': 'no-cache, no-store',
+          },
+          cache: 'no-store',
+        }
+      );
 
-    if (!error && data) {
-      const text = await data.text();
-      const parsed = JSON.parse(text);
-      if (parsed !== undefined && parsed !== null) {
-        memoryFallbackCache[cacheKey] = parsed;
-        return parsed as T;
+      if (storageRes.ok) {
+        const text = await storageRes.text();
+        const parsed = JSON.parse(text);
+        if (parsed !== undefined && parsed !== null) {
+          memoryFallbackCache[cacheKey] = parsed;
+          return parsed as T;
+        }
+      }
+    } else {
+      const { data, error } = await supabaseAdmin.storage
+        .from('uploads')
+        .download(`data/${fallbackFile}`);
+
+      if (!error && data) {
+        const text = await data.text();
+        const parsed = JSON.parse(text);
+        if (parsed !== undefined && parsed !== null) {
+          memoryFallbackCache[cacheKey] = parsed;
+          return parsed as T;
+        }
       }
     }
   } catch (storageErr) {
-    // Non-fatal, continue to local file
+    // Non-fatal, continue to fallback layers
+  }
+
+  // 2. Fallback to in-memory cache ONLY if cloud storage was unavailable
+  if (memoryFallbackCache[cacheKey]) {
+    return memoryFallbackCache[cacheKey] as T;
   }
 
   // 3. Fallback to local JSON file
@@ -75,7 +101,7 @@ export async function getResilientData<T = any>(fallbackFile: string, defaultDat
 
 /**
  * Universal cloud-safe fallback writer.
- * Saves to memory cache, Supabase Storage, and local file (if writable).
+ * Saves to memory cache, Supabase Storage (no-cache), and local file (if writable).
  */
 export async function saveResilientFallback(fallbackFile: string, data: any): Promise<void> {
   const cacheKey = `data/${fallbackFile}`;
@@ -88,6 +114,7 @@ export async function saveResilientFallback(fallbackFile: string, data: any): Pr
       .from('uploads')
       .upload(`data/${fallbackFile}`, jsonBuffer, {
         contentType: 'application/json',
+        cacheControl: '0',
         upsert: true
       });
   } catch (storageErr: any) {
