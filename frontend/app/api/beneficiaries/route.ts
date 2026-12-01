@@ -19,6 +19,7 @@ function normalizeBeneficiaryPics(body: any) {
   const seen = new Set<string>();
   const benefit_records: Array<{
     url: string;
+    date?: string;
     month?: string;
     cause?: string;
     note?: string;
@@ -29,9 +30,16 @@ function normalizeBeneficiaryPics(body: any) {
     if (rec && typeof rec.url === 'string' && rec.url.trim() && !seen.has(rec.url.trim())) {
       const cleanUrl = rec.url.trim();
       seen.add(cleanUrl);
+      const cleanDate = rec.date ? String(rec.date) : undefined;
+      const derivedMonth = rec.month
+        ? String(rec.month)
+        : cleanDate && /^\d{4}-\d{2}/.test(cleanDate)
+          ? cleanDate.slice(0, 7)
+          : undefined;
       benefit_records.push({
         url: cleanUrl,
-        ...(rec.month ? { month: String(rec.month) } : {}),
+        ...(cleanDate ? { date: cleanDate } : {}),
+        ...(derivedMonth ? { month: derivedMonth } : {}),
         ...(rec.cause ? { cause: String(rec.cause) } : {}),
         ...(rec.note ? { note: String(rec.note) } : {}),
         ...(rec.uploaded_at ? { uploaded_at: String(rec.uploaded_at) } : {}),

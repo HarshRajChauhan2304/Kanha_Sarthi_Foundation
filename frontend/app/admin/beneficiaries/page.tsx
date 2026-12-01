@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
 import fallbackCauses from "@/data/causes.json";
@@ -17,6 +17,7 @@ interface Child {
 
 interface BenefitPhotoRecord {
   url: string;
+  date?: string;
   month?: string;
   cause?: string;
   note?: string;
@@ -49,19 +50,38 @@ interface Beneficiary {
   created_at?: string;
 }
 
-const getCurrentMonthStr = (): string => {
+const getCurrentDateStr = (): string => {
   const now = new Date();
   const y = now.getFullYear();
   const m = String(now.getMonth() + 1).padStart(2, "0");
-  return `${y}-${m}`;
+  const d = String(now.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
 };
 
-const formatMonthLabel = (monthStr?: string): string => {
-  if (!monthStr) return "";
-  const match = String(monthStr).match(/^(\d{4})-(\d{2})$/);
-  if (!match) return monthStr;
-  const date = new Date(Number(match[1]), Number(match[2]) - 1, 1);
-  return date.toLocaleDateString("en-IN", { month: "short", year: "numeric" });
+const formatDateLabel = (dateStr?: string, monthStr?: string, uploadedAt?: string): string => {
+  if (dateStr) {
+    const match = String(dateStr).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (match) {
+      const dt = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+      return dt.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
+    }
+    return dateStr;
+  }
+  if (monthStr) {
+    const match = String(monthStr).match(/^(\d{4})-(\d{2})$/);
+    if (match) {
+      const dt = new Date(Number(match[1]), Number(match[2]) - 1, 1);
+      return dt.toLocaleDateString("en-IN", { month: "short", year: "numeric" });
+    }
+    return monthStr;
+  }
+  if (uploadedAt) {
+    const dt = new Date(uploadedAt);
+    if (!isNaN(dt.getTime())) {
+      return dt.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
+    }
+  }
+  return "";
 };
 
 const getBeneficiaryPics = (b: Beneficiary): BenefitPhotoRecord[] => {
@@ -91,7 +111,11 @@ const getBeneficiaryPics = (b: Beneficiary): BenefitPhotoRecord[] => {
     records.unshift({ url: b.donation_pic_url });
   }
 
-  return records;
+  return records.sort((a, bPic) => {
+    const keyA = a.date || (a.month ? `${a.month}-01` : "") || (a.uploaded_at ? a.uploaded_at.slice(0, 10) : "");
+    const keyB = bPic.date || (bPic.month ? `${bPic.month}-01` : "") || (bPic.uploaded_at ? bPic.uploaded_at.slice(0, 10) : "");
+    return keyB.localeCompare(keyA);
+  });
 };
 
 const CAUSE_CONFIG: Record<CauseType, {
@@ -191,6 +215,13 @@ export default function AdminBeneficiariesPage() {
 
   // File uploading states
   const [uploadingField, setUploadingField] = useState<string | null>(null);
+  const cameraInputRef = useRef<HTMLInputElement>(null);
+  const galleryInputRef = useRef<HTMLInputElement>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const cameraStreamRef = useRef<MediaStream | null>(null);
+  const [showCameraModal, setShowCameraModal] = useState(false);
+  const [cameraFacingMode, setCameraFacingMode] = useState<"environment" | "user">("environment");
+  const [cameraError, setCameraError] = useState("");
 
   // Form states
   const [formCauseType, setFormCauseType] = useState<CauseType>("women_care");
@@ -204,7 +235,7 @@ export default function AdminBeneficiariesPage() {
   const [formAadharNumber, setFormAadharNumber] = useState("");
   const [formAadharUploadUrl, setFormAadharUploadUrl] = useState("");
   const [formBenefitRecords, setFormBenefitRecords] = useState<BenefitPhotoRecord[]>([]);
-  const [formBenefitMonth, setFormBenefitMonth] = useState<string>(getCurrentMonthStr());
+  const [formBenefitDate, setFormBenefitDate] = useState<string>(getCurrentDateStr());
   const [formBenefitNote, setFormBenefitNote] = useState("");
   const [formCausesDonated, setFormCausesDonated] = useState<string[]>([]);
   const [formChildren, setFormChildren] = useState<Child[]>([]);
@@ -278,15 +309,17 @@ export default function AdminBeneficiariesPage() {
         if (fieldKey === "aadhar_file") {
           setFormAadharUploadUrl(data.url);
         } else if (fieldKey === "donation_pic") {
+          const activeDate = formBenefitDate || getCurrentDateStr();
           setFormBenefitRecords((prev) => [
-            ...prev,
             {
               url: data.url,
-              month: formBenefitMonth || getCurrentMonthStr(),
+              date: activeDate,
+              month: activeDate.slice(0, 7),
               cause: formSelectedCauseTitle || CAUSE_CONFIG[formCauseType].label,
               note: formBenefitNote.trim(),
               uploaded_at: new Date().toISOString(),
             },
+            ...prev,
           ]);
         } else if (fieldKey === "child_aadhar" && childIndex !== undefined) {
           const updatedChildren = [...formChildren];
@@ -304,18 +337,18 @@ export default function AdminBeneficiariesPage() {
     }
   };
 
-  // Multiple handover / monthly benefit pictures upload for beneficiary
-  const handleDonationPicsUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
-    if (!files || files.length === 0) return;
+  // Shared helper to upload one or more image files and tag with selected date
+  const uploadBenefitFiles = async (filesList: File[]) => {
+    if (!filesList || filesList.length === 0) return;
 
     setUploadingField("donation_pic");
     const activeCauseLabel = formSelectedCauseTitle || CAUSE_CONFIG[formCauseType].label;
-    const activeMonth = formBenefitMonth || getCurrentMonthStr();
+    const activeDate = formBenefitDate || getCurrentDateStr();
+    const activeMonth = activeDate.slice(0, 7);
     const activeNote = formBenefitNote.trim();
 
     try {
-      const uploadPromises = Array.from(files).map(async (file) => {
+      const uploadPromises = filesList.map(async (file) => {
         const formData = new FormData();
         formData.append("file", file);
         const res = await fetch("/api/upload", {
@@ -332,6 +365,7 @@ export default function AdminBeneficiariesPage() {
         .filter((r) => r.url)
         .map((r) => ({
           url: r.url as string,
+          date: activeDate,
           month: activeMonth,
           cause: activeCauseLabel,
           ...(activeNote ? { note: activeNote } : {}),
@@ -339,7 +373,7 @@ export default function AdminBeneficiariesPage() {
         }));
 
       if (uploadedItems.length > 0) {
-        setFormBenefitRecords((prev) => [...prev, ...uploadedItems]);
+        setFormBenefitRecords((prev) => [...uploadedItems, ...prev]);
       }
 
       const failed = results.find((r) => r.error);
@@ -353,17 +387,108 @@ export default function AdminBeneficiariesPage() {
       alert("Failed to upload one or more photos. Please try again.");
     } finally {
       setUploadingField(null);
-      e.target.value = "";
     }
   };
+
+  // Multiple handover / monthly benefit pictures upload from gallery or camera input
+  const handleDonationPicsUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files ? Array.from(e.target.files) : [];
+    e.target.value = "";
+    await uploadBenefitFiles(files);
+  };
+
+  const stopCameraStream = () => {
+    if (cameraStreamRef.current) {
+      cameraStreamRef.current.getTracks().forEach((track) => track.stop());
+      cameraStreamRef.current = null;
+    }
+    if (videoRef.current) {
+      videoRef.current.srcObject = null;
+    }
+  };
+
+  const startLiveCamera = async (facing: "environment" | "user") => {
+    stopCameraStream();
+    setCameraError("");
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: facing } },
+        audio: false,
+      });
+      cameraStreamRef.current = stream;
+      if (videoRef.current) {
+        videoRef.current.srcObject = stream;
+        await videoRef.current.play().catch(() => {});
+      }
+    } catch (err: any) {
+      console.warn("Camera access fallback:", err);
+      setCameraError("Camera preview unavailable or permission denied. You can use 'Select Photo File' below.");
+    }
+  };
+
+  const handleOpenCamera = async () => {
+    const isMobile = typeof navigator !== "undefined" && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+    if (isMobile || !navigator.mediaDevices?.getUserMedia) {
+      cameraInputRef.current?.click();
+      return;
+    }
+    setShowCameraModal(true);
+    await startLiveCamera(cameraFacingMode);
+  };
+
+  const handleSwitchCamera = async () => {
+    const nextFacing = cameraFacingMode === "environment" ? "user" : "environment";
+    setCameraFacingMode(nextFacing);
+    await startLiveCamera(nextFacing);
+  };
+
+  const handleCaptureCameraPhoto = async () => {
+    const video = videoRef.current;
+    if (!video || video.videoWidth === 0) return;
+
+    const canvas = document.createElement("canvas");
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.9));
+    if (!blob) return;
+
+    const file = new File([blob], `camera_capture_${Date.now()}.jpg`, { type: "image/jpeg" });
+    stopCameraStream();
+    setShowCameraModal(false);
+    await uploadBenefitFiles([file]);
+  };
+
+  const handleCloseCameraModal = () => {
+    stopCameraStream();
+    setShowCameraModal(false);
+    setCameraError("");
+  };
+
+  useEffect(() => {
+    return () => {
+      stopCameraStream();
+    };
+  }, []);
 
   const handleRemoveBenefitPic = (index: number) => {
     setFormBenefitRecords((prev) => prev.filter((_, idx) => idx !== index));
   };
 
-  const handleUpdateBenefitPicField = (index: number, field: "month" | "note", value: string) => {
+  const handleUpdateBenefitPicField = (index: number, field: "date" | "note", value: string) => {
     setFormBenefitRecords((prev) =>
-      prev.map((item, idx) => (idx === index ? { ...item, [field]: value } : item))
+      prev.map((item, idx) =>
+        idx === index
+          ? {
+              ...item,
+              [field]: value,
+              ...(field === "date" && /^\d{4}-\d{2}/.test(value) ? { month: value.slice(0, 7) } : {}),
+            }
+          : item
+      )
     );
   };
 
@@ -453,7 +578,7 @@ export default function AdminBeneficiariesPage() {
     setFormAadharNumber(b.aadhar_number || b.father_aadhar_number || "");
     setFormAadharUploadUrl(b.aadhar_upload_url || b.father_aadhar_upload_url || "");
     setFormBenefitRecords(getBeneficiaryPics(b));
-    setFormBenefitMonth(getCurrentMonthStr());
+    setFormBenefitDate(getCurrentDateStr());
     setFormBenefitNote("");
     setFormCausesDonated(b.causes_donated || []);
     setFormChildren(b.children || []);
@@ -473,7 +598,7 @@ export default function AdminBeneficiariesPage() {
     setFormAadharNumber("");
     setFormAadharUploadUrl("");
     setFormBenefitRecords([]);
-    setFormBenefitMonth(getCurrentMonthStr());
+    setFormBenefitDate(getCurrentDateStr());
     setFormBenefitNote("");
     setFormCausesDonated([]);
     setFormChildren([]);
@@ -841,7 +966,8 @@ export default function AdminBeneficiariesPage() {
                             if (pics.length === 0) {
                               return <span className="text-[10px] text-red-400 font-bold">Missing</span>;
                             }
-                            const latestPic = pics[pics.length - 1];
+                            const latestPic = pics[0];
+                            const dateDisplay = formatDateLabel(latestPic.date, latestPic.month, latestPic.uploaded_at);
                             return (
                               <button
                                 type="button"
@@ -861,9 +987,9 @@ export default function AdminBeneficiariesPage() {
                                   <span className="font-black text-[#1E4D2B] dark:text-[#52c47c] block">
                                     {pics.length} {pics.length === 1 ? "Photo" : "Photos"}
                                   </span>
-                                  {latestPic.month && (
+                                  {dateDisplay && (
                                     <span className="text-gray-500 dark:text-zinc-400 block">
-                                      {formatMonthLabel(latestPic.month)}
+                                      {dateDisplay}
                                     </span>
                                   )}
                                 </div>
@@ -1053,9 +1179,9 @@ export default function AdminBeneficiariesPage() {
                                       <span className="absolute top-2 left-2 px-2 py-0.5 bg-black/75 text-white text-[10px] font-bold rounded-md">
                                         #{idx + 1}
                                       </span>
-                                      {pic.month && (
+                                      {formatDateLabel(pic.date, pic.month, pic.uploaded_at) && (
                                         <span className="absolute bottom-2 left-2 px-2 py-0.5 bg-[#1E4D2B]/90 text-[#52c47c] text-[10px] font-black rounded-md">
-                                          📅 {formatMonthLabel(pic.month)}
+                                          📅 {formatDateLabel(pic.date, pic.month, pic.uploaded_at)}
                                         </span>
                                       )}
                                     </a>
@@ -1382,25 +1508,25 @@ export default function AdminBeneficiariesPage() {
                       </div>
 
                       <p className="text-[11px] text-gray-500 dark:text-zinc-400">
-                        You can select multiple photos at once, or come back every month and upload new benefit distribution photos without deleting previous ones.
+                        Select date and upload multiple photos from Gallery or click a live photo using Camera. Previous photos stay saved date-wise.
                       </p>
 
-                      {/* Optional Month & Note Tag for upcoming upload batch */}
+                      {/* Benefit Date & Note Tag for upcoming upload batch */}
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 bg-white dark:bg-zinc-950 rounded-xl border border-gray-200 dark:border-zinc-800">
                         <div>
                           <label className="block text-[10px] font-bold text-gray-500 dark:text-zinc-400 uppercase tracking-wider mb-1">
-                            Benefit Month Tag <span className="font-normal lowercase">(optional)</span>
+                            Benefit / Upload Date <span className="text-red-500">*</span>
                           </label>
                           <input
-                            type="month"
-                            value={formBenefitMonth}
-                            onChange={(e) => setFormBenefitMonth(e.target.value)}
+                            type="date"
+                            value={formBenefitDate}
+                            onChange={(e) => setFormBenefitDate(e.target.value)}
                             className="w-full px-3 py-2 bg-gray-50 dark:bg-[#101412] border border-gray-200 dark:border-zinc-800 rounded-lg text-xs text-gray-900 dark:text-white focus:outline-none focus:ring-1 focus:ring-[#52c47c]"
                           />
                         </div>
                         <div>
                           <label className="block text-[10px] font-bold text-gray-500 dark:text-zinc-400 uppercase tracking-wider mb-1">
-                            Monthly Benefit Note <span className="font-normal lowercase">(optional)</span>
+                            Benefit / Cause Note <span className="font-normal lowercase">(optional)</span>
                           </label>
                           <input
                             type="text"
@@ -1412,17 +1538,45 @@ export default function AdminBeneficiariesPage() {
                         </div>
                       </div>
 
-                      {/* Multi-file Picker */}
-                      <div className="flex flex-col sm:flex-row sm:items-center gap-3">
-                        <input
-                          type="file"
-                          accept="image/*"
-                          multiple
-                          onChange={handleDonationPicsUpload}
-                          className="block w-full text-xs text-zinc-500 file:mr-3 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-[#1E4D2B] file:text-white hover:file:bg-[#15381E] cursor-pointer"
-                        />
+                      {/* Dual Upload Picker: Camera OR Gallery */}
+                      <input
+                        ref={cameraInputRef}
+                        type="file"
+                        accept="image/*"
+                        capture="environment"
+                        onChange={handleDonationPicsUpload}
+                        className="hidden"
+                      />
+                      <input
+                        ref={galleryInputRef}
+                        type="file"
+                        accept="image/*"
+                        multiple
+                        onChange={handleDonationPicsUpload}
+                        className="hidden"
+                      />
+
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        <button
+                          type="button"
+                          onClick={handleOpenCamera}
+                          disabled={uploadingField === "donation_pic"}
+                          className="px-4 py-2.5 bg-[#1E4D2B] hover:bg-[#15381E] disabled:opacity-60 text-white text-xs font-bold rounded-xl shadow transition-all cursor-pointer flex items-center gap-2"
+                        >
+                          <span>📷</span>
+                          <span>Click Photo (Camera)</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => galleryInputRef.current?.click()}
+                          disabled={uploadingField === "donation_pic"}
+                          className="px-4 py-2.5 bg-white dark:bg-zinc-900 hover:bg-gray-100 dark:hover:bg-zinc-800 disabled:opacity-60 text-gray-800 dark:text-white border border-gray-300 dark:border-zinc-700 text-xs font-bold rounded-xl shadow-xs transition-all cursor-pointer flex items-center gap-2"
+                        >
+                          <span>🖼️</span>
+                          <span>Upload from Gallery (Multi)</span>
+                        </button>
                         {uploadingField === "donation_pic" && (
-                          <span className="text-xs text-amber-500 font-bold shrink-0 animate-pulse">
+                          <span className="text-xs text-amber-500 font-bold animate-pulse">
                             Uploading photo(s)...
                           </span>
                         )}
@@ -1464,9 +1618,9 @@ export default function AdminBeneficiariesPage() {
                               </div>
                               <div className="p-2 space-y-1.5 border-t border-gray-100 dark:border-zinc-800">
                                 <input
-                                  type="month"
-                                  value={item.month || ""}
-                                  onChange={(e) => handleUpdateBenefitPicField(idx, "month", e.target.value)}
+                                  type="date"
+                                  value={item.date || (item.month ? `${item.month}-01` : "")}
+                                  onChange={(e) => handleUpdateBenefitPicField(idx, "date", e.target.value)}
                                   className="w-full px-2 py-1 bg-gray-50 dark:bg-[#101412] border border-gray-200 dark:border-zinc-800 rounded text-[10px] text-gray-800 dark:text-zinc-200 focus:outline-none"
                                 />
                                 <input
@@ -1482,7 +1636,7 @@ export default function AdminBeneficiariesPage() {
                         </div>
                       ) : (
                         <div className="h-20 bg-white dark:bg-zinc-950 border border-dashed border-gray-300 dark:border-zinc-800 rounded-xl flex items-center justify-center text-xs text-gray-400">
-                          Select one or multiple handover photos above *
+                          Click photo with Camera or select from Gallery above *
                         </div>
                       )}
                     </div>
@@ -1518,6 +1672,95 @@ export default function AdminBeneficiariesPage() {
                   </div>
 
                 </form>
+              </motion.div>
+            </div>
+          )}
+        </AnimatePresence>
+
+        {/* Live Camera Capture Modal (Desktop & Supported Browsers) */}
+        <AnimatePresence>
+          {showCameraModal && (
+            <div className="fixed inset-0 z-[60] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+              <motion.div
+                initial={{ opacity: 0, scale: 0.95 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ opacity: 0, scale: 0.95 }}
+                className="bg-white dark:bg-[#0c0f0d] text-gray-900 dark:text-gray-100 rounded-3xl p-5 max-w-lg w-full border border-gray-200 dark:border-zinc-800 shadow-2xl space-y-4"
+              >
+                <div className="flex items-center justify-between border-b border-gray-200 dark:border-zinc-800 pb-3">
+                  <div>
+                    <h3 className="text-base font-black text-gray-900 dark:text-white flex items-center gap-2">
+                      <span>📷</span> Take Beneficiary Photo
+                    </h3>
+                    <p className="text-[11px] text-gray-500 dark:text-zinc-400">
+                      Date Tag: <span className="font-bold text-[#1E4D2B] dark:text-[#52c47c]">{formatDateLabel(formBenefitDate)}</span>
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleCloseCameraModal}
+                    className="p-1.5 rounded-full text-gray-400 hover:text-gray-700 dark:hover:text-white cursor-pointer"
+                  >
+                    <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2.5">
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+                    </svg>
+                  </button>
+                </div>
+
+                {cameraError ? (
+                  <div className="p-4 rounded-2xl bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900/40 text-xs text-red-600 dark:text-red-300 space-y-3 text-center">
+                    <p>{cameraError}</p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        handleCloseCameraModal();
+                        cameraInputRef.current?.click();
+                      }}
+                      className="px-4 py-2 bg-[#1E4D2B] text-white font-bold rounded-xl text-xs cursor-pointer"
+                    >
+                      Select Photo File Instead
+                    </button>
+                  </div>
+                ) : (
+                  <div className="relative aspect-video w-full bg-black rounded-2xl overflow-hidden border border-zinc-800">
+                    <video
+                      ref={videoRef}
+                      autoPlay
+                      playsInline
+                      muted
+                      className="w-full h-full object-cover"
+                    />
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={handleSwitchCamera}
+                    className="px-3.5 py-2 bg-gray-100 dark:bg-zinc-850 hover:bg-gray-200 dark:hover:bg-zinc-800 text-gray-700 dark:text-zinc-200 text-xs font-bold rounded-xl cursor-pointer"
+                  >
+                    🔄 Switch Camera
+                  </button>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleCloseCameraModal}
+                      className="px-4 py-2 bg-gray-100 dark:bg-zinc-850 hover:bg-gray-200 dark:hover:bg-zinc-800 text-gray-700 dark:text-white text-xs font-bold rounded-xl cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                    {!cameraError && (
+                      <button
+                        type="button"
+                        onClick={handleCaptureCameraPhoto}
+                        className="px-5 py-2 bg-[#1E4D2B] hover:bg-[#15381E] text-white text-xs font-bold rounded-xl shadow cursor-pointer flex items-center gap-1.5"
+                      >
+                        <span>📸</span>
+                        <span>Capture & Upload</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
               </motion.div>
             </div>
           )}
