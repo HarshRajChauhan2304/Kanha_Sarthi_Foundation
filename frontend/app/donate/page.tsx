@@ -5,14 +5,34 @@ import { useCart } from '@/context/CartContext';
 import { isSessionExpired, clearAllSessions } from '@/lib/session';
 import { useRouter, useSearchParams } from 'next/navigation';
 
-type PaymentMethod = "Cashfree";
+type PaymentMethod = "Cashfree" | "UPI_QR";
 
 function DonateCheckoutPageContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const cfOrderId = searchParams ? searchParams.get('cf_order_id') : null;
   const { cartItems, clearCart } = useCart();
-  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("Cashfree");
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("UPI_QR");
+
+  // Dynamic Payment Gateway / QR Settings loaded from Admin Panel
+  const [paymentSettings, setPaymentSettings] = useState<{
+    active_gateway: 'qr' | 'cashfree' | 'both';
+    qr_code_url: string;
+    upi_id: string;
+    account_name: string;
+    payment_instructions: string;
+  }>({
+    active_gateway: 'qr',
+    qr_code_url: '',
+    upi_id: '',
+    account_name: 'Kanha Sarthi Foundation',
+    payment_instructions: 'Scan the QR code with any UPI app (Google Pay, PhonePe, Paytm, BHIM) and enter your UTR / Transaction ID below.',
+  });
+  const [isQrModalOpen, setIsQrModalOpen] = useState(false);
+  const [utrNumber, setUtrNumber] = useState("");
+  const [qrScreenshotUrl, setQrScreenshotUrl] = useState("");
+  const [isUploadingQrProof, setIsUploadingQrProof] = useState(false);
+  const [qrCopied, setQrCopied] = useState(false);
 
   // Form states
   const [fullName, setFullName] = useState("");
@@ -79,6 +99,17 @@ function DonateCheckoutPageContent() {
       setPhone(paramPhone);
       setMarketingPhone(paramPhone.startsWith("+91") ? paramPhone : "+91" + paramPhone);
     }
+
+    // Fetch active payment / QR settings configured by Admin
+    fetch('/api/payment-settings', { cache: 'no-store' })
+      .then((res) => res.json())
+      .then((data) => {
+        if (data?.success && data.settings) {
+          setPaymentSettings(data.settings);
+          setPaymentMethod(data.settings.active_gateway === 'cashfree' ? 'Cashfree' : 'UPI_QR');
+        }
+      })
+      .catch((err) => console.error('Failed to load payment settings:', err));
   }, [router, searchParams]);
 
   const [causesList, setCausesList] = useState<any[]>([]);
@@ -506,9 +537,95 @@ function DonateCheckoutPageContent() {
       return;
     }
 
-    // Trigger loader
+    if (paymentMethod === "UPI_QR") {
+      if (!paymentSettings.qr_code_url && !paymentSettings.upi_id) {
+        setErrorMsg("UPI QR Code is not configured yet by Admin. Please check again shortly.");
+        return;
+      }
+      setIsQrModalOpen(true);
+      return;
+    }
+
+    // Trigger loader for Cashfree
     setIsProcessing(true);
     handleCashfreePayment(finalAmount);
+  };
+
+  const handleUploadQrScreenshot = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setIsUploadingQrProof(true);
+    try {
+      const formData = new FormData();
+      formData.append('file', file);
+      const res = await fetch('/api/upload', { method: 'POST', body: formData });
+      const data = await res.json();
+      if (data.success && data.url) {
+        setQrScreenshotUrl(data.url);
+      } else {
+        setErrorMsg(data.error || 'Failed to upload payment screenshot.');
+      }
+    } catch {
+      setErrorMsg('Error uploading payment screenshot.');
+    } finally {
+      setIsUploadingQrProof(false);
+    }
+  };
+
+  const handleConfirmQrPayment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg("");
+
+    if (!utrNumber.trim() || utrNumber.trim().length < 6) {
+      setErrorMsg("Please enter a valid 12-digit UTR / UPI Transaction Reference ID.");
+      return;
+    }
+
+    try {
+      setIsProcessing(true);
+      const res = await fetch('/api/payment/qr-submit', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          amount: totalAmount,
+          name: fullName,
+          email: email,
+          phone: phone,
+          address: address,
+          localCart: localCart,
+          receiveMarketing,
+          marketingPhone,
+          marketingEmail,
+          isAnonymous,
+          printedName,
+          deliveryDate,
+          customPhotoUrl,
+          videoWish,
+          instagramId,
+          isGift,
+          giftMessage,
+          isOtherRequest,
+          otherRequestText,
+          isDedicated,
+          dedicatedTo,
+          dedicationMsg,
+          utrNumber: utrNumber.trim(),
+          paymentScreenshotUrl: qrScreenshotUrl,
+        }),
+      });
+
+      const data = await res.json();
+      if (!data.success || !data.order_id) {
+        throw new Error(data.error || 'Failed to submit QR payment.');
+      }
+
+      clearCart();
+      setIsQrModalOpen(false);
+      router.push(`/donate/receipt?order_id=${encodeURIComponent(data.order_id)}`);
+    } catch (err: any) {
+      setErrorMsg(err.message || 'An unexpected error occurred while submitting your QR payment.');
+      setIsProcessing(false);
+    }
   };
 
   return (
@@ -1051,28 +1168,84 @@ function DonateCheckoutPageContent() {
                 Payment Method
               </h2>
 
-              <div className="bg-emerald-950/10 border border-emerald-900/20 p-6 rounded-2xl text-left space-y-4">
-                <div className="flex items-center justify-between flex-wrap gap-4">
-                  <div className="flex items-center gap-3">
-                    <div className="p-2.5 bg-emerald-900/20 rounded-xl text-emerald-500">
-                      <svg className="h-6 w-6 stroke-current" fill="none" viewBox="0 0 24 24" strokeWidth="2">
-                        <path strokeLinecap="round" strokeLinejoin="round" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
-                      </svg>
-                    </div>
-                    <div>
-                      <h4 className="text-sm font-extrabold text-white">Cashfree Secure Checkout</h4>
-                      <p className="text-[10px] text-zinc-400">Supports UPI, Cards, NetBanking, and Wallets</p>
-                    </div>
-                  </div>
-                  <span className="px-3 py-1 bg-emerald-500/10 text-emerald-450 border border-emerald-500/20 rounded-full text-[10px] font-black uppercase tracking-wider">
-                    Official Gateway
-                  </span>
+              {paymentSettings.active_gateway === 'both' && (
+                <div className="grid grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setPaymentMethod('UPI_QR')}
+                    className={`p-3 rounded-xl border text-xs font-black transition-all cursor-pointer flex items-center justify-center gap-2 ${
+                      paymentMethod === 'UPI_QR'
+                        ? 'bg-[#1E4D2B] text-white border-emerald-500 shadow'
+                        : 'bg-zinc-900/40 text-zinc-300 border-zinc-800 hover:border-zinc-700'
+                    }`}
+                  >
+                    <span>📱</span>
+                    <span>UPI QR Code</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPaymentMethod('Cashfree')}
+                    className={`p-3 rounded-xl border text-xs font-black transition-all cursor-pointer flex items-center justify-center gap-2 ${
+                      paymentMethod === 'Cashfree'
+                        ? 'bg-[#1E4D2B] text-white border-emerald-500 shadow'
+                        : 'bg-zinc-900/40 text-zinc-300 border-zinc-800 hover:border-zinc-700'
+                    }`}
+                  >
+                    <span>🔒</span>
+                    <span>Cashfree Gateway</span>
+                  </button>
                 </div>
-                
-                <p className="text-xs text-zinc-300 leading-relaxed font-sans">
-                  Your transaction is secure and processed using Cashfree Payments. You can pay via Google Pay, PhonePe, Paytm, credit/debit cards, net banking, or major digital wallets.
-                </p>
-              </div>
+              )}
+
+              {paymentMethod === 'UPI_QR' ? (
+                <div className="bg-emerald-950/10 border border-emerald-900/20 p-6 rounded-2xl text-left space-y-4">
+                  <div className="flex items-center justify-between flex-wrap gap-4">
+                    <div className="flex items-center gap-3">
+                      <div className="p-2.5 bg-emerald-900/20 rounded-xl text-emerald-500 text-xl">
+                        📱
+                      </div>
+                      <div>
+                        <h4 className="text-sm font-extrabold text-gray-900 dark:text-white">
+                          UPI QR Code Payment ({paymentSettings.account_name || 'Kanha Sarthi Foundation'})
+                        </h4>
+                        <p className="text-[10px] text-gray-500 dark:text-zinc-400">
+                          Scan & Pay using Google Pay, PhonePe, Paytm, or BHIM UPI (Zero Fee)
+                        </p>
+                      </div>
+                    </div>
+                    <span className="px-3 py-1 bg-emerald-500/10 text-emerald-500 border border-emerald-500/20 rounded-full text-[10px] font-black uppercase tracking-wider">
+                      Instant UPI & Email Receipt
+                    </span>
+                  </div>
+
+                  <p className="text-xs text-gray-600 dark:text-zinc-300 leading-relaxed font-sans">
+                    {paymentSettings.payment_instructions}
+                  </p>
+                </div>
+              ) : (
+                <div className="bg-emerald-950/10 border border-emerald-900/20 p-6 rounded-2xl text-left space-y-4">
+                  <div className="flex items-center justify-between flex-wrap gap-4">
+                    <div className="flex items-center gap-3">
+                      <div className="p-2.5 bg-emerald-900/20 rounded-xl text-emerald-500">
+                        <svg className="h-6 w-6 stroke-current" fill="none" viewBox="0 0 24 24" strokeWidth="2">
+                          <path strokeLinecap="round" strokeLinejoin="round" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
+                        </svg>
+                      </div>
+                      <div>
+                        <h4 className="text-sm font-extrabold text-white">Cashfree Secure Checkout</h4>
+                        <p className="text-[10px] text-zinc-400">Supports UPI, Cards, NetBanking, and Wallets</p>
+                      </div>
+                    </div>
+                    <span className="px-3 py-1 bg-emerald-500/10 text-emerald-450 border border-emerald-500/20 rounded-full text-[10px] font-black uppercase tracking-wider">
+                      Official Gateway
+                    </span>
+                  </div>
+
+                  <p className="text-xs text-zinc-300 leading-relaxed font-sans">
+                    Your transaction is secure and processed using Cashfree Payments. You can pay via Google Pay, PhonePe, Paytm, credit/debit cards, net banking, or major digital wallets.
+                  </p>
+                </div>
+              )}
             </div>
 
             {/* Step 4: Text and email me with news and offers section */}
@@ -1275,6 +1448,148 @@ function DonateCheckoutPageContent() {
         </div>
 
       </div>
+
+      {/* UPI QR Code Scan & Pay Modal */}
+      <AnimatePresence>
+        {isQrModalOpen && (
+          <div className="fixed inset-0 z-50 overflow-y-auto bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+            <motion.div
+              initial={{ opacity: 0, scale: 0.95 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.95 }}
+              className="bg-white dark:bg-[#0c120e] text-gray-900 dark:text-white rounded-3xl p-6 sm:p-8 max-w-lg w-full border border-emerald-500/20 shadow-2xl relative max-h-[92vh] overflow-y-auto text-left"
+            >
+              <button
+                type="button"
+                onClick={() => setIsQrModalOpen(false)}
+                className="absolute top-5 right-5 text-gray-400 hover:text-white p-1.5 rounded-full cursor-pointer"
+              >
+                <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2.5">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+                </svg>
+              </button>
+
+              <div className="text-center space-y-2 border-b border-gray-200 dark:border-zinc-800 pb-4 mb-5">
+                <span className="px-3 py-1 bg-emerald-500/10 text-emerald-500 border border-emerald-500/20 rounded-full text-[10px] font-black uppercase tracking-wider">
+                  Scan & Pay via UPI QR
+                </span>
+                <h3 className="text-xl font-black mt-1">
+                  Pay ₹{totalAmount.toLocaleString('en-IN')}
+                </h3>
+                <p className="text-xs text-gray-500 dark:text-zinc-400">
+                  {paymentSettings.account_name || 'Kanha Sarthi Foundation'}
+                </p>
+              </div>
+
+              {paymentSettings.qr_code_url && (
+                <div className="flex flex-col items-center mb-5">
+                  <div className="bg-white p-3 rounded-2xl border-2 border-emerald-500/40 shadow-lg">
+                    <img
+                      src={paymentSettings.qr_code_url}
+                      alt="NGO Donation QR Code"
+                      className="w-56 h-56 object-contain rounded-lg"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {paymentSettings.upi_id && (
+                <div className="mb-5 p-3 rounded-xl bg-gray-100 dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800 flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <span className="text-[10px] font-bold text-gray-500 dark:text-zinc-400 uppercase block">Official UPI ID</span>
+                    <span className="text-xs font-mono font-bold truncate block">{paymentSettings.upi_id}</span>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard.writeText(paymentSettings.upi_id);
+                        setQrCopied(true);
+                        setTimeout(() => setQrCopied(false), 2000);
+                      }}
+                      className="px-3 py-1.5 bg-zinc-200 dark:bg-zinc-800 hover:bg-zinc-300 dark:hover:bg-zinc-700 rounded-lg text-[11px] font-bold cursor-pointer"
+                    >
+                      {qrCopied ? "Copied ✓" : "Copy"}
+                    </button>
+                    <a
+                      href={`upi://pay?pa=${encodeURIComponent(paymentSettings.upi_id)}&pn=${encodeURIComponent(paymentSettings.account_name || 'Kanha Sarthi Foundation')}&am=${totalAmount}&cu=INR`}
+                      className="px-3 py-1.5 bg-[#1E4D2B] text-white rounded-lg text-[11px] font-bold"
+                    >
+                      Open UPI App ↗
+                    </a>
+                  </div>
+                </div>
+              )}
+
+              <p className="text-[11px] text-gray-500 dark:text-zinc-400 mb-4 leading-relaxed">
+                {paymentSettings.payment_instructions}
+              </p>
+
+              <form onSubmit={handleConfirmQrPayment} className="space-y-4">
+                <div>
+                  <label className="block text-[10px] font-black uppercase tracking-wider text-gray-600 dark:text-zinc-300 mb-1.5">
+                    UTR / UPI Transaction Reference ID <span className="text-red-500">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={utrNumber}
+                    onChange={(e) => setUtrNumber(e.target.value)}
+                    placeholder="e.g. 412345678901 (12-digit UTR from payment app)"
+                    className="w-full px-4 py-2.5 bg-gray-50 dark:bg-zinc-950 border border-gray-200 dark:border-zinc-800 rounded-xl text-sm font-mono focus:outline-none focus:ring-1 focus:ring-[#52c47c]"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[10px] font-black uppercase tracking-wider text-gray-600 dark:text-zinc-300 mb-1.5">
+                    Payment Screenshot <span className="text-zinc-400 font-normal lowercase">(optional)</span>
+                  </label>
+                  <div className="flex items-center gap-3">
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={handleUploadQrScreenshot}
+                      className="block w-full text-xs text-zinc-500 file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-zinc-200 dark:file:bg-zinc-800 file:text-gray-800 dark:file:text-zinc-200 cursor-pointer"
+                    />
+                    {isUploadingQrProof && (
+                      <span className="text-xs text-amber-500 font-bold shrink-0 animate-pulse">Uploading...</span>
+                    )}
+                    {qrScreenshotUrl && (
+                      <a href={qrScreenshotUrl} target="_blank" rel="noreferrer" className="text-xs font-bold text-emerald-500 shrink-0 hover:underline">
+                        ✓ Attached
+                      </a>
+                    )}
+                  </div>
+                </div>
+
+                {errorMsg && (
+                  <div className="p-3 bg-red-500/10 border border-red-500/30 rounded-xl text-xs font-bold text-red-500">
+                    {errorMsg}
+                  </div>
+                )}
+
+                <div className="flex gap-3 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setIsQrModalOpen(false)}
+                    disabled={isProcessing}
+                    className="px-4 py-3 bg-gray-100 dark:bg-zinc-900 hover:bg-gray-200 dark:hover:bg-zinc-800 rounded-xl text-xs font-bold cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isProcessing || isUploadingQrProof}
+                    className="flex-1 py-3 bg-[#1E4D2B] hover:bg-[#15381E] disabled:opacity-60 text-white rounded-xl text-xs font-black uppercase tracking-wider shadow-lg cursor-pointer"
+                  >
+                    {isProcessing ? "Confirming & Sending Email..." : "✅ Confirm Payment & Get Receipt"}
+                  </button>
+                </div>
+              </form>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
 
     </div>
   );

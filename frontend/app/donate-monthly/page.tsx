@@ -557,7 +557,7 @@ export default function DonateMonthlyPage() {
             </button>
 
             <p className="text-center text-[9px] sm:text-[10px] text-zinc-400 font-bold uppercase tracking-wider">
-              🔒 100% Secure Checkout with Cashfree • UPI, Cards & NetBanking Supported
+              🔒 100% Secure Checkout • UPI QR & Gateway Payments Supported
             </p>
 
           </form>

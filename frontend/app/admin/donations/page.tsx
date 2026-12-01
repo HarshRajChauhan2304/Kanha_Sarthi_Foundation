@@ -787,7 +787,26 @@ export default function AdminDonations() {
                         {d.amount}
                       </td>
                       <td className="py-4 text-xs text-gray-600 dark:text-zinc-400 font-medium">
-                        {d.transaction_date || readableTime}
+                        <div>{d.transaction_date || readableTime}</div>
+                        {(d as any).payment_method && (
+                          <span className="inline-block mt-1 mr-1 px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 text-[9px] font-bold">
+                            {(d as any).payment_method}
+                          </span>
+                        )}
+                        {(d as any).payment_status === 'PENDING_VERIFICATION' ? (
+                          <span className="inline-block mt-1 px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-500 text-[9px] font-black">
+                            ⏳ Verify QR
+                          </span>
+                        ) : (d as any).payment_status === 'SUCCESS' ? (
+                          <span className="inline-block mt-1 px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-500 text-[9px] font-black">
+                            ✓ Verified
+                          </span>
+                        ) : null}
+                        {(meta as any)?.qr_payment?.utr_number && (
+                          <div className="text-[9px] font-mono text-gray-500 mt-0.5">
+                            UTR: {(meta as any).qr_payment.utr_number}
+                          </div>
+                        )}
                       </td>
                       <td className="py-4 text-xs">
                         {isAnon ? (
@@ -827,6 +846,36 @@ export default function AdminDonations() {
                         )}
                       </td>
                       <td className="py-4 text-right space-x-3">
+                        {(d as any).payment_status === 'PENDING_VERIFICATION' && (
+                          <button
+                            onClick={async () => {
+                              try {
+                                const token = localStorage.getItem('admin_token') || localStorage.getItem('auth_token');
+                                const res = await fetch('/api/payment/verify-order', {
+                                  method: 'POST',
+                                  headers: {
+                                    'Content-Type': 'application/json',
+                                    'x-admin-request': 'true',
+                                    ...(token ? { Authorization: `Bearer ${token}`, 'x-admin-token': token } : {}),
+                                  },
+                                  body: JSON.stringify({ id: d.id, receipt_id: (d as any).receipt_id }),
+                                });
+                                const result = await res.json();
+                                if (result.success) {
+                                  alert('✅ QR Donation verified and final 80G receipt emailed to donor!');
+                                  fetchDonations();
+                                } else {
+                                  alert(result.error || 'Failed to verify payment.');
+                                }
+                              } catch {
+                                alert('Error verifying QR donation.');
+                              }
+                            }}
+                            className="text-xs font-black text-amber-500 hover:underline cursor-pointer"
+                          >
+                            Verify QR
+                          </button>
+                        )}
                         <button
                            onClick={() => setExpandedId(isExpanded ? null : d.id)}
                            className="text-xs font-bold text-gray-400 hover:text-gray-800 dark:hover:text-white transition-colors cursor-pointer"

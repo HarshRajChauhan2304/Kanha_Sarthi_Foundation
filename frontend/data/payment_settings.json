@@ -1,0 +1,8 @@
+{
+  "active_gateway": "qr",
+  "qr_code_url": "",
+  "upi_id": "",
+  "account_name": "Kanha Sarthi Foundation",
+  "payment_instructions": "Scan the QR code with Google Pay, PhonePe, Paytm, or any UPI app. After payment, enter your 12-digit UTR / Transaction ID below and click Confirm Payment.",
+  "notify_admin_email": "kanhasarthifoundation223@gmail.com"
+}

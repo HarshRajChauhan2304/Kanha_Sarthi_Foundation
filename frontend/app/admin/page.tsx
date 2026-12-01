@@ -117,7 +117,7 @@ interface VolunteerTask {
   admin_verified?: boolean;
 }
 
-type TabType = "Causes" | "SpotlightCampaign" | "FestivalPopup" | "Reviews" | "Blogs" | "Stories" | "DetailedStories" | "SuccessStories" | "Donations" | "Beneficiaries" | "Highlights" | "Users" | "Applications" | "Tasks" | "AssignTask" | "PageMedia" | "PageTexts" | "StatsCards" | "Categories" | "RoleManagement" | "AuditLogs" | "Navbar" | "Footer" | "AdminProfile" | "StarVolunteers" | "ContactInfo" | "ContactSubmissions" | "WhatsAppCommunity" | "DonateMonthly" | "Reminders";
+type TabType = "Causes" | "SpotlightCampaign" | "FestivalPopup" | "Reviews" | "Blogs" | "Stories" | "DetailedStories" | "SuccessStories" | "Donations" | "PaymentSettings" | "Beneficiaries" | "Highlights" | "Users" | "Applications" | "Tasks" | "AssignTask" | "PageMedia" | "PageTexts" | "StatsCards" | "Categories" | "RoleManagement" | "AuditLogs" | "Navbar" | "Footer" | "AdminProfile" | "StarVolunteers" | "ContactInfo" | "ContactSubmissions" | "WhatsAppCommunity" | "DonateMonthly" | "Reminders";
 type AuthMode = "signin" | "signup" | "forgot";
 
 const KEY_MAP: Record<string, { title: string; type: string }> = {
@@ -394,6 +394,21 @@ export default function AdminPanelPage() {
   const [isUploading, setIsUploading] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [isSeeding, setIsSeeding] = useState(false);
+
+  // Payment Gateway & UPI QR Code Settings states
+  const [paymentSettingsGateway, setPaymentSettingsGateway] = useState<'qr' | 'cashfree' | 'both'>('qr');
+  const [paymentQrCodeUrl, setPaymentQrCodeUrl] = useState("");
+  const [paymentUpiId, setPaymentUpiId] = useState("");
+  const [paymentAccountName, setPaymentAccountName] = useState("Kanha Sarthi Foundation");
+  const [paymentInstructions, setPaymentInstructions] = useState("Scan the QR code with Google Pay, PhonePe, Paytm, or any UPI app. After payment, enter your 12-digit UTR / Transaction ID below and click Confirm Payment.");
+  const [paymentNotifyEmail, setPaymentNotifyEmail] = useState("kanhasarthifoundation223@gmail.com");
+  const [isSavingPaymentSettings, setIsSavingPaymentSettings] = useState(false);
+  const [isUploadingQrCode, setIsUploadingQrCode] = useState(false);
+  const [emailServiceConfigured, setEmailServiceConfigured] = useState(false);
+  const [smtpSenderEmailDisplay, setSmtpSenderEmailDisplay] = useState("");
+  const [testEmailTarget, setTestEmailTarget] = useState("");
+  const [isSendingTestEmail, setIsSendingTestEmail] = useState(false);
+  const [verifyingDonationId, setVerifyingDonationId] = useState<number | string | null>(null);
 
   // Certificate Modal states
   const [isCertModalOpen, setIsCertModalOpen] = useState(false);
@@ -781,6 +796,24 @@ export default function AdminPanelPage() {
           setAuditLogsList(data.success && Array.isArray(data.logs) ? data.logs : []);
         } catch (err) {
           console.error("Error loading audit logs:", err);
+        }
+      } else if (activeTab === "PaymentSettings") {
+        try {
+          const res = await fetch('/api/payment-settings', { headers: getAdminAuthHeaders(), cache: 'no-store' });
+          const data = await res.json();
+          if (data?.success && data.settings) {
+            setPaymentSettingsGateway(data.settings.active_gateway || 'qr');
+            setPaymentQrCodeUrl(data.settings.qr_code_url || '');
+            setPaymentUpiId(data.settings.upi_id || '');
+            setPaymentAccountName(data.settings.account_name || 'Kanha Sarthi Foundation');
+            setPaymentInstructions(data.settings.payment_instructions || '');
+            setPaymentNotifyEmail(data.settings.notify_admin_email || '');
+            setTestEmailTarget(data.settings.notify_admin_email || '');
+            setEmailServiceConfigured(Boolean(data.emailConfigured));
+            setSmtpSenderEmailDisplay(data.smtpSenderEmail || '');
+          }
+        } catch (err) {
+          console.error("Error loading payment settings:", err);
         }
       }
     } catch (error) {
@@ -2241,7 +2274,7 @@ export default function AdminPanelPage() {
 
         {/* Tab Selection Row */}
         <div className="flex border-b border-zinc-900 gap-1.5 mb-10 overflow-x-auto pb-2 scrollbar-none">
-          {(["Causes", "SpotlightCampaign", "FestivalPopup", "DonateMonthly", "Reminders", "Users", "Applications", "Tasks", "StarVolunteers", "Reviews", "Blogs", "Stories", "DetailedStories", "SuccessStories", "Donations", "Beneficiaries", "Highlights", "ContactInfo", "ContactSubmissions", "PageMedia", "PageTexts", "StatsCards", "Categories", "RoleManagement", "AuditLogs", "Navbar", "Footer", "WhatsAppCommunity", "AdminProfile"] as TabType[]).map((tab) => {
+          {(["Causes", "SpotlightCampaign", "FestivalPopup", "DonateMonthly", "Reminders", "Users", "Applications", "Tasks", "StarVolunteers", "Reviews", "Blogs", "Stories", "DetailedStories", "SuccessStories", "Donations", "PaymentSettings", "Beneficiaries", "Highlights", "ContactInfo", "ContactSubmissions", "PageMedia", "PageTexts", "StatsCards", "Categories", "RoleManagement", "AuditLogs", "Navbar", "Footer", "WhatsAppCommunity", "AdminProfile"] as TabType[]).map((tab) => {
             const isTabActive = activeTab === tab;
             const pendingCount = tab === "Applications" ? volApps.filter(a => a.status === "Pending" || !a.status).length : 0;
             const usersCount = tab === "Users" ? usersList.filter(u => u.role === "user" || !u.role).length : 0;
@@ -2255,7 +2288,7 @@ export default function AdminPanelPage() {
                   }`}
               >
                 <span>
-                  {tab === "Users" ? "👤 Registered Users" : tab === "SpotlightCampaign" ? "⭐ Spotlight Campaign" : tab === "FestivalPopup" ? "🎉 Festival Popup" : tab === "DonateMonthly" ? "💳 Donate Monthly" : tab === "Reminders" ? "🎂 Birthdays & Renewals" : tab === "StarVolunteers" ? "Star Volunteers" : tab === "Applications" ? "Volunteer Apps" : tab === "PageMedia" ? "Page Banners & Media" : tab === "PageTexts" ? "Page Layout Texts" : tab === "StatsCards" ? "Stats Ribbon" : tab === "RoleManagement" ? "Role Manager" : tab === "AuditLogs" ? "🛡️ Security & Audit Logs" : tab === "Navbar" ? "Navbar Config" : tab === "Footer" ? "Footer Config" : tab === "AdminProfile" ? "My Profile" : tab === "DetailedStories" ? "Detailed Stories" : tab === "SuccessStories" ? "Success Stories" : tab === "ContactInfo" ? "Contact Info Cards" : tab === "ContactSubmissions" ? "Contact Messages" : tab === "WhatsAppCommunity" ? "WhatsApp Community" : tab === "Beneficiaries" ? "Beneficiaries (Underprivileged)" : tab}
+                  {tab === "Users" ? "👤 Registered Users" : tab === "SpotlightCampaign" ? "⭐ Spotlight Campaign" : tab === "FestivalPopup" ? "🎉 Festival Popup" : tab === "DonateMonthly" ? "💳 Donate Monthly" : tab === "Reminders" ? "🎂 Birthdays & Renewals" : tab === "StarVolunteers" ? "Star Volunteers" : tab === "Applications" ? "Volunteer Apps" : tab === "PageMedia" ? "Page Banners & Media" : tab === "PageTexts" ? "Page Layout Texts" : tab === "StatsCards" ? "Stats Ribbon" : tab === "RoleManagement" ? "Role Manager" : tab === "AuditLogs" ? "🛡️ Security & Audit Logs" : tab === "PaymentSettings" ? "📱 Payment & QR" : tab === "Navbar" ? "Navbar Config" : tab === "Footer" ? "Footer Config" : tab === "AdminProfile" ? "My Profile" : tab === "DetailedStories" ? "Detailed Stories" : tab === "SuccessStories" ? "Success Stories" : tab === "ContactInfo" ? "Contact Info Cards" : tab === "ContactSubmissions" ? "Contact Messages" : tab === "WhatsAppCommunity" ? "WhatsApp Community" : tab === "Beneficiaries" ? "Beneficiaries (Underprivileged)" : tab}
                 </span>
                 {pendingCount > 0 && (
                   <span className="px-2 py-0.5 bg-red-650 text-white text-[9px] font-black rounded-full shadow-sm animate-bounce">
@@ -2753,9 +2786,73 @@ export default function AdminPanelPage() {
                                 ? new Date(d.created_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })
                                 : 'Prior Record'}
                             </p>
+                            {(() => {
+                              const anyD = d as any;
+                              let utr = '';
+                              if (d.time && String(d.time).includes('|')) {
+                                try {
+                                  const m = JSON.parse(String(d.time).split('|')[1]);
+                                  utr = m?.qr_payment?.utr_number || '';
+                                } catch (_) {}
+                              }
+                              const isPendingQr = anyD.payment_status === 'PENDING_VERIFICATION';
+                              return (
+                                <div className="mt-1 flex flex-wrap items-center gap-1">
+                                  {anyD.payment_method && (
+                                    <span className="px-1.5 py-0.5 rounded bg-zinc-800 text-[9px] font-bold text-zinc-300">
+                                      {anyD.payment_method}
+                                    </span>
+                                  )}
+                                  {isPendingQr ? (
+                                    <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-400 border border-amber-500/30 text-[9px] font-black">
+                                      ⏳ Verify QR
+                                    </span>
+                                  ) : anyD.payment_status === 'SUCCESS' ? (
+                                    <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400 text-[9px] font-black">
+                                      ✓ Paid
+                                    </span>
+                                  ) : null}
+                                  {utr && (
+                                    <span className="text-[9px] font-mono text-zinc-400 block w-full">
+                                      UTR: {utr}
+                                    </span>
+                                  )}
+                                </div>
+                              );
+                            })()}
                           </td>
                           <td className="px-6 py-4 text-right">
                             <div className="flex justify-end gap-2">
+                              {(d as any).payment_status === 'PENDING_VERIFICATION' && (
+                                <button
+                                  type="button"
+                                  disabled={verifyingDonationId === d.id}
+                                  onClick={async () => {
+                                    setVerifyingDonationId(d.id);
+                                    try {
+                                      const res = await fetch('/api/payment/verify-order', {
+                                        method: 'POST',
+                                        headers: getAdminAuthHeaders(),
+                                        body: JSON.stringify({ id: d.id, receipt_id: (d as any).receipt_id }),
+                                      });
+                                      const result = await res.json();
+                                      if (result.success) {
+                                        triggerAlert(`QR Donation #${d.id} verified & receipt email sent!`);
+                                        fetchData();
+                                      } else {
+                                        triggerAlert(result.error || 'Failed to verify QR donation.');
+                                      }
+                                    } catch {
+                                      triggerAlert('Error verifying QR donation.');
+                                    } finally {
+                                      setVerifyingDonationId(null);
+                                    }
+                                  }}
+                                  className="px-3 py-1 bg-[#1E4D2B] hover:bg-[#15381E] text-white rounded text-xs font-bold cursor-pointer disabled:opacity-50"
+                                >
+                                  {verifyingDonationId === d.id ? '...' : '✓ Verify QR'}
+                                </button>
+                              )}
                               <button onClick={() => openEditModal(d)} className="px-3 py-1 border border-zinc-700 rounded text-xs text-zinc-300 cursor-pointer">Edit</button>
                               <button onClick={() => handleDelete(d.id)} className="px-3 py-1 bg-red-650/15 border border-red-900/40 rounded text-xs text-red-400 cursor-pointer">Delete</button>
                             </div>
@@ -4447,6 +4544,268 @@ export default function AdminPanelPage() {
                     ))}
                   </tbody>
                 </table>
+              </div>
+            )}
+
+            {activeTab === "PaymentSettings" && (
+              <div className="bg-[#101412] p-8 sm:p-10 rounded-[2.5rem] border border-zinc-800/80 shadow-lg text-left max-w-3xl mx-auto space-y-6">
+                <div className="flex flex-wrap items-start justify-between gap-4 border-b border-zinc-800 pb-5">
+                  <div>
+                    <h2 className="text-xl font-black text-white flex items-center gap-2">
+                      <span>📱</span> Payment Gateway & UPI QR Code Settings
+                    </h2>
+                    <p className="text-xs text-zinc-400 mt-1">
+                      Cashfree active na hone par aap yahan se Official UPI QR Code upload kar sakte hain. Donors is QR par scan karke payment karenge aur unke email par receipt message jayega.
+                    </p>
+                  </div>
+                  <span className={`px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider border ${
+                    emailServiceConfigured
+                      ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
+                      : 'bg-amber-500/10 text-amber-400 border-amber-500/30'
+                  }`}>
+                    {emailServiceConfigured ? '✓ Email Delivery Active' : '⚠ Email Env Required'}
+                  </span>
+                </div>
+
+                {/* Gateway Mode Selector */}
+                <div className="space-y-2">
+                  <label className="block text-xs font-bold text-zinc-400 uppercase tracking-wider">
+                    Active Payment Mode on Website
+                  </label>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    {[
+                      { id: 'qr', title: 'UPI QR Code Only', desc: 'Recommended while Cashfree is inactive' },
+                      { id: 'both', title: 'Both QR + Cashfree', desc: 'Let donors choose QR or Cashfree' },
+                      { id: 'cashfree', title: 'Cashfree Only', desc: 'Official gateway checkout' },
+                    ].map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setPaymentSettingsGateway(opt.id as 'qr' | 'cashfree' | 'both')}
+                        className={`p-3.5 rounded-2xl border text-left transition-all cursor-pointer ${
+                          paymentSettingsGateway === opt.id
+                            ? 'bg-[#1E4D2B]/40 border-[#52c47c] text-white shadow'
+                            : 'bg-zinc-950 border-zinc-800 text-zinc-400 hover:border-zinc-700'
+                        }`}
+                      >
+                        <p className="text-xs font-black">{opt.title}</p>
+                        <p className="text-[10px] opacity-80 mt-0.5">{opt.desc}</p>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* QR Code Upload & Preview */}
+                <div className="p-5 rounded-2xl bg-zinc-950/70 border border-zinc-800 space-y-4">
+                  <label className="block text-xs font-bold text-zinc-300 uppercase tracking-wider">
+                    Upload Foundation Payment QR Code Image
+                  </label>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-5 items-center">
+                    <div className="space-y-3">
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={async (e) => {
+                          const file = e.target.files?.[0];
+                          if (!file) return;
+                          setIsUploadingQrCode(true);
+                          try {
+                            const formData = new FormData();
+                            formData.append('file', file);
+                            const res = await fetch('/api/upload', {
+                              method: 'POST',
+                              headers: { 'x-admin-request': 'true' },
+                              body: formData,
+                            });
+                            const data = await res.json();
+                            if (data.success && data.url) {
+                              setPaymentQrCodeUrl(data.url);
+                              triggerAlert('QR Code image uploaded! Click Save Settings to apply.');
+                            } else {
+                              triggerAlert(data.error || 'QR upload failed.');
+                            }
+                          } catch {
+                            triggerAlert('Error uploading QR Code.');
+                          } finally {
+                            setIsUploadingQrCode(false);
+                          }
+                        }}
+                        className="block w-full text-xs text-zinc-400 file:mr-3 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-bold file:bg-[#F3A61E] file:text-black hover:file:bg-[#d68f12] cursor-pointer"
+                      />
+                      {isUploadingQrCode && (
+                        <p className="text-xs text-amber-400 font-bold animate-pulse">Uploading QR image...</p>
+                      )}
+                      <input
+                        type="text"
+                        value={paymentQrCodeUrl}
+                        onChange={(e) => setPaymentQrCodeUrl(e.target.value)}
+                        placeholder="Or paste QR image URL directly..."
+                        className="w-full px-3.5 py-2 bg-zinc-900 border border-zinc-800 rounded-xl text-xs text-white focus:outline-none"
+                      />
+                      {paymentQrCodeUrl && (
+                        <button
+                          type="button"
+                          onClick={() => setPaymentQrCodeUrl("")}
+                          className="text-xs text-red-400 font-bold hover:underline cursor-pointer"
+                        >
+                          Remove QR Image
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="flex justify-center">
+                      {paymentQrCodeUrl ? (
+                        <div className="bg-white p-3 rounded-2xl border-2 border-[#52c47c]/50 shadow-lg">
+                          <img
+                            src={paymentQrCodeUrl}
+                            alt="Uploaded Payment QR Code"
+                            className="w-44 h-44 object-contain rounded-lg"
+                          />
+                        </div>
+                      ) : (
+                        <div className="w-44 h-44 rounded-2xl border border-dashed border-zinc-700 bg-zinc-900/40 flex items-center justify-center text-center p-4 text-xs text-zinc-500">
+                          No QR Code uploaded yet
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {/* UPI & Account Details */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-bold text-zinc-400 uppercase tracking-wider mb-1.5">
+                      Official UPI ID (Optional)
+                    </label>
+                    <input
+                      type="text"
+                      value={paymentUpiId}
+                      onChange={(e) => setPaymentUpiId(e.target.value)}
+                      placeholder="e.g. kanhasarthifoundation@sbi"
+                      className="w-full px-4 py-2.5 bg-zinc-950 border border-zinc-800 rounded-xl text-sm text-white focus:outline-none font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-zinc-400 uppercase tracking-wider mb-1.5">
+                      Account / NGO Display Name
+                    </label>
+                    <input
+                      type="text"
+                      value={paymentAccountName}
+                      onChange={(e) => setPaymentAccountName(e.target.value)}
+                      placeholder="Kanha Sarthi Foundation"
+                      className="w-full px-4 py-2.5 bg-zinc-950 border border-zinc-800 rounded-xl text-sm text-white focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-zinc-400 uppercase tracking-wider mb-1.5">
+                    Donor Payment Instructions
+                  </label>
+                  <textarea
+                    value={paymentInstructions}
+                    onChange={(e) => setPaymentInstructions(e.target.value)}
+                    className="w-full h-20 px-4 py-2.5 bg-zinc-950 border border-zinc-800 rounded-xl text-xs text-white focus:outline-none resize-none"
+                  />
+                </div>
+
+                {/* Email Notification Config & Test */}
+                <div className="p-5 rounded-2xl bg-zinc-950/70 border border-zinc-800 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="block text-xs font-bold text-zinc-300 uppercase tracking-wider">
+                      Admin Alert Email (Where Payment Notifications Arrive)
+                    </label>
+                    {smtpSenderEmailDisplay && (
+                      <span className="text-[10px] font-mono text-zinc-400">
+                        Sender: {smtpSenderEmailDisplay}
+                      </span>
+                    )}
+                  </div>
+                  <input
+                    type="email"
+                    value={paymentNotifyEmail}
+                    onChange={(e) => setPaymentNotifyEmail(e.target.value)}
+                    placeholder="e.g. kanhasarthifoundation223@gmail.com"
+                    className="w-full px-4 py-2.5 bg-zinc-900 border border-zinc-800 rounded-xl text-sm text-white focus:outline-none"
+                  />
+
+                  {!emailServiceConfigured && (
+                    <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/20 text-[11px] text-amber-300 leading-relaxed">
+                      <strong>Email Delivery Setup Note:</strong> Donors aur Admin ko automatic email bhejne ke liye Vercel Environment Variables (ya <code>.env.local</code>) me Gmail SMTP (<code>SMTP_USER</code>, <code>SMTP_PASS</code>) ya <code>RESEND_API_KEY</code> add karein.
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <input
+                      type="email"
+                      value={testEmailTarget}
+                      onChange={(e) => setTestEmailTarget(e.target.value)}
+                      placeholder="Enter email to send test message..."
+                      className="flex-1 min-w-[200px] px-3.5 py-2 bg-zinc-900 border border-zinc-800 rounded-xl text-xs text-white focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      disabled={isSendingTestEmail}
+                      onClick={async () => {
+                        setIsSendingTestEmail(true);
+                        try {
+                          const res = await fetch('/api/payment-settings', {
+                            method: 'POST',
+                            headers: getAdminAuthHeaders(),
+                            body: JSON.stringify({ action: 'test_email', to: testEmailTarget || paymentNotifyEmail }),
+                          });
+                          const data = await res.json();
+                          triggerAlert(data.message || data.error || 'Test email check completed.');
+                        } catch {
+                          triggerAlert('Failed to send test email.');
+                        } finally {
+                          setIsSendingTestEmail(false);
+                        }
+                      }}
+                      className="px-4 py-2 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs font-bold rounded-xl border border-zinc-700 cursor-pointer disabled:opacity-50"
+                    >
+                      {isSendingTestEmail ? 'Sending...' : '📧 Send Test Email'}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex justify-end pt-2">
+                  <button
+                    type="button"
+                    disabled={isSavingPaymentSettings || isUploadingQrCode}
+                    onClick={async () => {
+                      setIsSavingPaymentSettings(true);
+                      try {
+                        const res = await fetch('/api/payment-settings', {
+                          method: 'POST',
+                          headers: getAdminAuthHeaders(),
+                          body: JSON.stringify({
+                            active_gateway: paymentSettingsGateway,
+                            qr_code_url: paymentQrCodeUrl,
+                            upi_id: paymentUpiId,
+                            account_name: paymentAccountName,
+                            payment_instructions: paymentInstructions,
+                            notify_admin_email: paymentNotifyEmail,
+                          }),
+                        });
+                        const result = await res.json();
+                        if (result.success) {
+                          triggerAlert('Payment & QR settings saved successfully!');
+                        } else {
+                          triggerAlert(result.error || 'Failed to save payment settings.');
+                        }
+                      } catch {
+                        triggerAlert('Error saving payment settings.');
+                      } finally {
+                        setIsSavingPaymentSettings(false);
+                      }
+                    }}
+                    className="px-6 py-3 bg-[#1E4D2B] hover:bg-[#15381E] text-white font-black text-xs uppercase tracking-wider rounded-xl shadow-lg transition-all cursor-pointer disabled:opacity-50 border border-emerald-500/30"
+                  >
+                    {isSavingPaymentSettings ? 'Saving Settings...' : '💾 Save Payment & QR Settings'}
+                  </button>
+                </div>
               </div>
             )}
 

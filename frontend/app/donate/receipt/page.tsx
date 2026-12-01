@@ -162,16 +162,32 @@ function ReceiptPageContent() {
           </svg>
         </div>
 
-        <h1 className="text-3xl font-black text-[#1E4D2B] dark:text-[#52c47c] tracking-tight">
-          Thank you, {donation.name}!
-        </h1>
-        <p className="mt-2 text-sm text-[#F3A61E] font-black uppercase tracking-wider">
-          Donation Successful
-        </p>
+        {(() => {
+          let utrRef = '';
+          if (donation.time && String(donation.time).includes('|')) {
+            try {
+              const meta = JSON.parse(String(donation.time).split('|')[1]);
+              utrRef = meta?.qr_payment?.utr_number || '';
+            } catch (_) {}
+          }
+          const isPendingQr = donation.payment_status === 'PENDING_VERIFICATION';
+          return (
+            <>
+              <h1 className="text-3xl font-black text-[#1E4D2B] dark:text-[#52c47c] tracking-tight">
+                Thank you, {donation.name}!
+              </h1>
+              <p className="mt-2 text-sm text-[#F3A61E] font-black uppercase tracking-wider">
+                {isPendingQr ? 'QR Payment Received — Confirmation Sent' : 'Donation Successful'}
+              </p>
 
-        <p className="mt-4 text-xs text-gray-550 dark:text-gray-450 leading-relaxed max-w-md mx-auto">
-          Your generous contribution has been securely processed. A tax donation receipt (80G) and a WhatsApp proof of execution will be sent shortly.
-        </p>
+              <p className="mt-4 text-xs text-gray-550 dark:text-gray-450 leading-relaxed max-w-md mx-auto">
+                {isPendingQr
+                  ? `Your UPI QR donation details${utrRef ? ` (UTR: ${utrRef})` : ''} have been recorded and an acknowledgement has been emailed to ${donation.email || 'your email'}. Final 80G verification will complete shortly.`
+                  : 'Your generous contribution has been securely processed. A tax donation receipt (80G) and confirmation email have been sent to your registered email.'}
+              </p>
+            </>
+          );
+        })()}
 
         {/* Print Area */}
         <div id="print-area" className="mt-6 text-left bg-gray-50/50 dark:bg-zinc-950/30 p-6 rounded-2xl border border-gray-100 dark:border-zinc-900 shadow-inner">
@@ -208,7 +224,21 @@ function ReceiptPageContent() {
               <span className="block text-[8px] font-black text-gray-400 uppercase tracking-wider">Transaction Details</span>
               <p className="font-semibold text-gray-850 dark:text-zinc-250 mt-0.5">Date: {donation.transaction_date}</p>
               <p className="text-[9px] text-gray-500">Mode: {donation.payment_method || 'Online'}</p>
-              <p className="text-[9px] text-emerald-500 font-black">Status: SUCCESS ✅</p>
+              {(() => {
+                let utrRef = '';
+                if (donation.time && String(donation.time).includes('|')) {
+                  try {
+                    const meta = JSON.parse(String(donation.time).split('|')[1]);
+                    utrRef = meta?.qr_payment?.utr_number || '';
+                  } catch (_) {}
+                }
+                return utrRef ? (
+                  <p className="text-[9px] text-gray-500 font-mono">UTR: {utrRef}</p>
+                ) : null;
+              })()}
+              <p className={`text-[9px] font-black ${donation.payment_status === 'PENDING_VERIFICATION' ? 'text-amber-500' : 'text-emerald-500'}`}>
+                Status: {donation.payment_status === 'PENDING_VERIFICATION' ? 'SUBMITTED (Verification Pending) ⏳' : 'SUCCESS ✅'}
+              </p>
             </div>
           </div>
 
