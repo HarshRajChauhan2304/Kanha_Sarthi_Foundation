@@ -1,9 +1,14 @@
 /**
  * Universal Client-Side Session & Auto-Logout Manager
- * 
- * Automatically expires and cleans up sessions after:
- * 1. Inactivity Timeout: 10 minutes of no user interaction (clicks, scrolls, keypresses)
- * 2. Max Session Lifetime: 24 hours absolute maximum from login time
+ *
+ * Security hardening:
+ * - Zero secrets, JWT tokens, passwords, Aadhaar numbers, emails, phone numbers,
+ *   DOBs, or private PII are ever persisted in localStorage.
+ * - Authoritative identity & role checks always verify the signed HttpOnly server cookie
+ *   via `GET /api/auth/me`.
+ * - Automatically expires and cleans up sessions after:
+ *   1. Inactivity Timeout: 10 minutes of no user interaction (clicks, scrolls, keypresses)
+ *   2. Max Session Lifetime: 24 hours absolute maximum from login time
  */
 
 export const INACTIVITY_TIMEOUT_MS = 10 * 60 * 1000; // 10 minutes
@@ -14,45 +19,72 @@ export type SessionRole = 'user' | 'admin' | 'volunteer';
 let lastTouchTime = 0;
 
 /**
- * Creates a new active session with timestamps
+ * Scrubs any legacy PII or token keys so nothing sensitive lingers in browser localStorage.
+ */
+function scrubSensitiveLocalStorageKeys() {
+  if (typeof window === 'undefined') return;
+  const legacySensitiveKeys = [
+    'auth_token',
+    'admin_token',
+    'user_email',
+    'user_phone',
+    'user_dob',
+    'user_gender',
+    'user_bio',
+    'admin_email',
+    'admin_phone',
+    'password',
+  ];
+  for (const key of legacySensitiveKeys) {
+    localStorage.removeItem(key);
+  }
+}
+
+/**
+ * Creates a non-PII client UI session hint alongside the server HttpOnly cookie.
  */
 export function createSession(role: SessionRole, userData?: any) {
   if (typeof window === 'undefined') return;
+
+  scrubSensitiveLocalStorageKeys();
 
   const now = Date.now();
   localStorage.setItem('session_created_at', String(now));
   localStorage.setItem('session_last_active', String(now));
   localStorage.setItem('session_role', role);
 
-  const resolvedRole = userData?.role || (role === 'admin' ? (userData?.role || 'Admin') : role === 'volunteer' ? (userData?.role || 'Volunteer') : (userData?.role || 'Donor & Supporter'));
+  const resolvedRole =
+    role === 'admin'
+      ? 'Admin'
+      : role === 'volunteer'
+      ? 'Volunteer'
+      : 'Donor & Supporter';
   localStorage.setItem('user_role', resolvedRole);
 
   if (role === 'admin') {
+    localStorage.removeItem('auth');
+    localStorage.removeItem('volunteer_session');
     localStorage.setItem('admin_auth', 'true');
-    if (userData?.token) localStorage.setItem('admin_token', userData.token);
-    if (userData?.username) localStorage.setItem('admin_username', userData.username);
-    if (userData?.email) localStorage.setItem('admin_email', userData.email);
-    if (userData?.avatar) localStorage.setItem('admin_avatar', userData.avatar);
-    if (userData?.phone) localStorage.setItem('admin_phone', userData.phone);
+    if (userData?.username) localStorage.setItem('admin_username', String(userData.username));
+    if (userData?.avatar) localStorage.setItem('admin_avatar', String(userData.avatar));
   } else if (role === 'volunteer') {
-    const safeUserData = userData ? { ...userData } : {};
-    delete (safeUserData as any).password;
-    if (userData?.token) {
-      localStorage.setItem('auth_token', userData.token);
-    }
-    localStorage.setItem('volunteer_session', JSON.stringify(safeUserData));
+    localStorage.removeItem('auth');
+    localStorage.removeItem('admin_auth');
+    // Store ONLY non-sensitive display metadata for navbar rendering
+    const minimalVolUI = {
+      id: userData?.id,
+      name: userData?.name || userData?.username || 'Volunteer',
+      profile_photo: userData?.profile_photo || userData?.avatar || '',
+      role: 'volunteer',
+      status: userData?.status || 'Approved',
+    };
+    localStorage.setItem('volunteer_session', JSON.stringify(minimalVolUI));
   } else {
+    localStorage.removeItem('admin_auth');
+    localStorage.removeItem('volunteer_session');
     localStorage.setItem('auth', 'true');
-    if (userData?.token) {
-      localStorage.setItem('auth_token', userData.token);
-    }
-    if (userData?.username) localStorage.setItem('user_name', userData.username);
-    if (userData?.email) localStorage.setItem('user_email', userData.email);
-    if (userData?.phone) localStorage.setItem('user_phone', userData.phone || '');
-    if (userData?.gender) localStorage.setItem('user_gender', userData.gender || '');
-    if (userData?.dob) localStorage.setItem('user_dob', userData.dob || '');
-    if (userData?.avatar) localStorage.setItem('user_avatar', userData.avatar || '');
-    if (userData?.bio) localStorage.setItem('user_bio', userData.bio || '');
+    if (userData?.username) localStorage.setItem('user_name', String(userData.username));
+    if (userData?.avatar) localStorage.setItem('user_avatar', String(userData.avatar));
   }
 
   window.dispatchEvent(new Event('session_update'));
@@ -60,11 +92,83 @@ export function createSession(role: SessionRole, userData?: any) {
 }
 
 /**
+ * Verifies the active session against the server HttpOnly cookie via `/api/auth/me`.
+ * Prevents DevTools/console localStorage spoofing (e.g., setting `admin_auth = "true"`).
+ */
+export async function verifyServerSession(): Promise<{
+  authenticated: boolean;
+  role: SessionRole | null;
+  user: any | null;
+}> {
+  if (typeof window === 'undefined') {
+    return { authenticated: false, role: null, user: null };
+  }
+  scrubSensitiveLocalStorageKeys();
+
+  try {
+    const res = await fetch('/api/auth/me', {
+      method: 'GET',
+      credentials: 'include',
+      cache: 'no-store',
+    });
+    if (!res.ok) {
+      clearAllSessions(true);
+      return { authenticated: false, role: null, user: null };
+    }
+    const data = await res.json();
+    if (!data?.authenticated || !data?.role) {
+      clearAllSessions(true);
+      return { authenticated: false, role: null, user: null };
+    }
+
+    // Keep UI display hint synchronized with verified server session without storing PII
+    const now = Date.now();
+    if (!localStorage.getItem('session_created_at')) {
+      localStorage.setItem('session_created_at', String(now));
+    }
+    localStorage.setItem('session_last_active', String(now));
+    localStorage.setItem('session_role', data.role);
+
+    if (data.role === 'admin') {
+      localStorage.setItem('admin_auth', 'true');
+      localStorage.setItem('user_role', 'Admin');
+      if (data.user?.username) localStorage.setItem('admin_username', String(data.user.username));
+      if (data.user?.avatar) localStorage.setItem('admin_avatar', String(data.user.avatar));
+    } else if (data.role === 'volunteer') {
+      localStorage.setItem('user_role', 'Volunteer');
+      localStorage.setItem(
+        'volunteer_session',
+        JSON.stringify({
+          id: data.user?.id,
+          name: data.user?.name || data.user?.username || 'Volunteer',
+          profile_photo: data.user?.profile_photo || data.user?.avatar || '',
+          role: 'volunteer',
+          status: data.user?.status || 'Approved',
+        })
+      );
+    } else {
+      localStorage.setItem('auth', 'true');
+      localStorage.setItem('user_role', 'Donor & Supporter');
+      if (data.user?.username) localStorage.setItem('user_name', String(data.user.username));
+      if (data.user?.avatar) localStorage.setItem('user_avatar', String(data.user.avatar));
+    }
+
+    return {
+      authenticated: true,
+      role: data.role as SessionRole,
+      user: data.user,
+    };
+  } catch {
+    return { authenticated: false, role: null, user: null };
+  }
+}
+
+/**
  * Updates the last active timestamp on user interaction (throttled to once every 30s).
- * If the session has already expired from inactivity, it will not extend it.
  */
 export function touchSession() {
   if (typeof window === 'undefined') return;
+  scrubSensitiveLocalStorageKeys();
 
   const userAuth = localStorage.getItem('auth') === 'true';
   const adminAuth = localStorage.getItem('admin_auth') === 'true';
@@ -74,7 +178,6 @@ export function touchSession() {
   const lastActiveStr = localStorage.getItem('session_last_active');
   const now = Date.now();
 
-  // If already past the inactivity timeout, do not extend it - expire immediately
   if (lastActiveStr) {
     const lastActive = parseInt(lastActiveStr, 10);
     if (now - lastActive > INACTIVITY_TIMEOUT_MS) {
@@ -83,7 +186,7 @@ export function touchSession() {
     }
   }
 
-  if (now - lastTouchTime < 30000) return; // throttle 30 seconds
+  if (now - lastTouchTime < 30000) return;
   lastTouchTime = now;
 
   const createdAt = localStorage.getItem('session_created_at');
@@ -94,16 +197,15 @@ export function touchSession() {
 
 /**
  * Checks if the current session has expired due to inactivity or max duration.
- * If expired, automatically clears the session and returns true.
  */
 export function isSessionExpired(): boolean {
   if (typeof window === 'undefined') return false;
+  scrubSensitiveLocalStorageKeys();
 
   const userAuth = localStorage.getItem('auth') === 'true';
   const adminAuth = localStorage.getItem('admin_auth') === 'true';
   const volSession = !!localStorage.getItem('volunteer_session');
 
-  // If no one is logged in, session is not expired
   if (!userAuth && !adminAuth && !volSession) {
     return false;
   }
@@ -112,7 +214,6 @@ export function isSessionExpired(): boolean {
   const createdAtStr = localStorage.getItem('session_created_at');
   const lastActiveStr = localStorage.getItem('session_last_active');
 
-  // If session keys exist but tracking timestamp was never set (legacy session), initialize it now
   if (!createdAtStr || !lastActiveStr) {
     localStorage.setItem('session_created_at', String(now));
     localStorage.setItem('session_last_active', String(now));
@@ -122,10 +223,7 @@ export function isSessionExpired(): boolean {
   const createdAt = parseInt(createdAtStr, 10);
   const lastActive = parseInt(lastActiveStr, 10);
 
-  // Check 1: Inactivity timeout (e.g. 10 minutes without touch)
   const isIdleExpired = now - lastActive > INACTIVITY_TIMEOUT_MS;
-
-  // Check 2: Absolute lifetime expiration (e.g. 24 hours max)
   const isLifetimeExpired = now - createdAt > MAX_SESSION_LIFETIME_MS;
 
   if (isIdleExpired || isLifetimeExpired) {
@@ -137,7 +235,7 @@ export function isSessionExpired(): boolean {
 }
 
 /**
- * Returns true if an active, non-expired session exists
+ * Returns true if an active, non-expired session UI hint exists
  */
 export function hasActiveSession(): boolean {
   if (typeof window === 'undefined') return false;
@@ -166,7 +264,6 @@ export function getActiveSessionRole(): SessionRole | null {
 
 /**
  * Explicitly triggers automatic session expiration due to inactivity or timeout.
- * Cleans up sessions and notifies the app with 'session_auto_expired'.
  */
 export function triggerSessionExpired() {
   if (typeof window === 'undefined') return;
@@ -175,44 +272,35 @@ export function triggerSessionExpired() {
 }
 
 /**
- * Clears all user, admin, and volunteer credentials and session metadata.
- * Note: Intentionally does NOT dispatch 'session_auto_expired' so manual logouts
- * and login resets do not falsely show "session expired due to inactivity".
+ * Clears all client UI session metadata and calls server `/api/auth/logout` to invalidate HttpOnly cookies.
  */
-export function clearAllSessions() {
+export function clearAllSessions(skipServerLogout = false) {
   if (typeof window === 'undefined') return;
 
-  // Clear session tracking
   localStorage.removeItem('session_created_at');
   localStorage.removeItem('session_last_active');
   localStorage.removeItem('session_role');
   localStorage.removeItem('user_role');
 
-  // Clear universal RBAC auth token
-  localStorage.removeItem('auth_token');
-
-  // Clear user auth
   localStorage.removeItem('auth');
   localStorage.removeItem('user_name');
-  localStorage.removeItem('user_email');
-  localStorage.removeItem('user_phone');
-  localStorage.removeItem('user_gender');
-  localStorage.removeItem('user_dob');
   localStorage.removeItem('user_avatar');
-  localStorage.removeItem('user_bio');
 
-  // Clear admin auth
   localStorage.removeItem('admin_auth');
-  localStorage.removeItem('admin_token');
   localStorage.removeItem('admin_username');
-  localStorage.removeItem('admin_email');
-  localStorage.removeItem('admin_phone');
   localStorage.removeItem('admin_avatar');
 
-  // Clear volunteer session
   localStorage.removeItem('volunteer_session');
+
+  scrubSensitiveLocalStorageKeys();
+
+  if (!skipServerLogout) {
+    fetch('/api/auth/logout', {
+      method: 'POST',
+      credentials: 'include',
+    }).catch(() => {});
+  }
 
   window.dispatchEvent(new Event('session_update'));
   window.dispatchEvent(new Event('storage'));
 }
-

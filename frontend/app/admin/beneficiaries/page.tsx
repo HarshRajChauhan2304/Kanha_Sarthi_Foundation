@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
 import fallbackCauses from "@/data/causes.json";
+import { verifyServerSession } from "@/lib/session";
 
 export type CauseType = "women_care" | "birthday" | "studykit" | "food" | "other";
 
@@ -240,20 +241,22 @@ export default function AdminBeneficiariesPage() {
   const [formCausesDonated, setFormCausesDonated] = useState<string[]>([]);
   const [formChildren, setFormChildren] = useState<Child[]>([]);
 
-  // Authenticate session (admin or volunteer)
+  // Authenticate session strictly via server HttpOnly cookie (admin or volunteer)
   useEffect(() => {
-    const adminAuth = localStorage.getItem("admin_auth");
-    const volunteerSession = localStorage.getItem("volunteer_session");
-    
-    if (adminAuth === "true") {
-      setIsAdmin(true);
-      setIsVolunteer(false);
-    } else if (volunteerSession) {
-      setIsAdmin(true);
-      setIsVolunteer(true);
-    } else {
-      router.push("/admin");
-    }
+    let active = true;
+    verifyServerSession().then((session) => {
+      if (!active) return;
+      if (session.authenticated && session.role === "admin") {
+        setIsAdmin(true);
+        setIsVolunteer(false);
+      } else if (session.authenticated && session.role === "volunteer") {
+        setIsAdmin(true);
+        setIsVolunteer(true);
+      } else {
+        router.push("/admin");
+      }
+    });
+    return () => { active = false; };
   }, [router]);
 
   // Fetch beneficiaries and causes
@@ -301,7 +304,7 @@ export default function AdminBeneficiariesPage() {
     try {
       const res = await fetch("/api/upload", {
         method: "POST",
-        headers: { "x-admin-request": "true" },
+        credentials: "include",
         body: formData,
       });
       const data = await res.json();
@@ -353,7 +356,7 @@ export default function AdminBeneficiariesPage() {
         formData.append("file", file);
         const res = await fetch("/api/upload", {
           method: "POST",
-          headers: { "x-admin-request": "true" },
+          credentials: "include",
           body: formData,
         });
         const data = await res.json();

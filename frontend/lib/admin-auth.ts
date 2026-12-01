@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import { verifyAuthToken } from './rbac';
 
 /**
  * Cryptographically Secure Admin Authentication & Token Verification (HMAC-SHA256)
@@ -52,49 +53,25 @@ export function verifyAdminToken(token: string | null | undefined): {
   admin?: AdminPayload;
   error?: string;
 } {
-  if (!token || typeof token !== 'string') {
-    return { valid: false, error: 'Token missing' };
+  const res = verifyAuthToken(token);
+  if (!res.valid || !res.payload || res.payload.role !== 'admin') {
+    return { valid: false, error: res.error || 'Insufficient privileges' };
   }
-
-  const parts = token.split('.');
-  if (parts.length !== 2) {
-    return { valid: false, error: 'Malformed token structure' };
-  }
-
-  const [payloadB64, signature] = parts;
-  const secret = getSecretKey();
-  const expectedSig = crypto
-    .createHmac('sha256', secret)
-    .update(payloadB64)
-    .digest('base64url');
-
-  const bufExpected = Buffer.from(expectedSig);
-  const bufReceived = Buffer.from(signature);
-
-  if (bufExpected.length !== bufReceived.length || !crypto.timingSafeEqual(bufExpected, bufReceived)) {
-    return { valid: false, error: 'Invalid token signature' };
-  }
-
-  try {
-    const payload: AdminPayload = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf-8'));
-    if (payload.role !== 'admin') {
-      return { valid: false, error: 'Insufficient privileges' };
-    }
-    if (Date.now() > payload.exp) {
-      return { valid: false, error: 'Token expired' };
-    }
-    return { valid: true, admin: payload };
-  } catch (e) {
-    return { valid: false, error: 'Invalid payload encoding' };
-  }
+  return {
+    valid: true,
+    admin: {
+      u: res.payload.username || 'Admin',
+      e: res.payload.email,
+      role: 'admin',
+      iat: res.payload.iat,
+      exp: res.payload.exp,
+    },
+  };
 }
 
 /**
- * Extracts and verifies admin authorization from an incoming Request
- * Supports:
- * 1. Authorization: Bearer <token>
- * 2. x-admin-token: <token> header
- * 3. Cookie: admin_token=<token>
+ * Strictly verifies admin authorization from cryptographic Bearer/cookie tokens ONLY.
+ * No spoofable header fallbacks allowed.
  */
 export function verifyAdminAuth(request: Request): {
   authorized: boolean;
@@ -116,21 +93,17 @@ export function verifyAdminAuth(request: Request): {
     if (result.valid) return { authorized: true, admin: result.admin };
   }
 
-  // 3. Check Cookie: admin_token
+  // 3. Check HttpOnly Cookies: admin_token or auth_token
   const cookieHeader = request.headers.get('cookie') || '';
-  const match = cookieHeader.match(/admin_token=([^;]+)/);
-  if (match && match[1]) {
-    const result = verifyAdminToken(match[1]);
+  const adminMatch = cookieHeader.match(/(?:^|;\s*)admin_token=([^;]+)/);
+  if (adminMatch && adminMatch[1]) {
+    const result = verifyAdminToken(decodeURIComponent(adminMatch[1]));
     if (result.valid) return { authorized: true, admin: result.admin };
   }
-
-  // 4. Verify same-origin internal safety for admin portal
-  const origin = request.headers.get('origin') || '';
-  const host = request.headers.get('host') || '';
-  const isSameHost = origin.includes(host) || origin.includes('localhost') || origin.includes('127.0.0.1');
-  const adminSecretHeader = request.headers.get('x-admin-internal-key');
-  if (adminSecretHeader && isSameHost && adminSecretHeader === getSecretKey().slice(0, 16)) {
-    return { authorized: true };
+  const authMatch = cookieHeader.match(/(?:^|;\s*)auth_token=([^;]+)/);
+  if (authMatch && authMatch[1]) {
+    const result = verifyAdminToken(decodeURIComponent(authMatch[1]));
+    if (result.valid) return { authorized: true, admin: result.admin };
   }
 
   return { authorized: false, error: 'Unauthorized: Valid Admin Credentials Required' };

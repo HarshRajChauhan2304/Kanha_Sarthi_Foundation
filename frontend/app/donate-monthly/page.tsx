@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
+import { verifyServerSession } from "@/lib/session";
 
 interface MonthlyCategory {
   id: "education" | "healthcare" | "food";
@@ -105,17 +106,16 @@ export default function DonateMonthlyPage() {
       .catch(err => console.error("Error loading monthly donation categories:", err));
   }, []);
 
-  // Pre-fill from active user session if available
+  // Pre-fill from verified server session if available (never from localStorage PII)
   useEffect(() => {
-    if (typeof window !== "undefined") {
-      const storedName = localStorage.getItem("user_name");
-      const storedEmail = localStorage.getItem("user_email");
-      const storedPhone = localStorage.getItem("user_phone");
-
-      if (storedName) setDonorName(storedName);
-      if (storedEmail) setDonorEmail(storedEmail);
-      if (storedPhone) setDonorPhone(storedPhone);
-    }
+    verifyServerSession().then((session) => {
+      if (session.authenticated && session.user) {
+        const u = session.user;
+        if (u.username || u.name) setDonorName(u.username || u.name);
+        if (u.email) setDonorEmail(u.email);
+        if (u.phone) setDonorPhone(u.phone);
+      }
+    });
   }, []);
 
   // Update monthly amount directly from text input

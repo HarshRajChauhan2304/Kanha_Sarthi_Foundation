@@ -3,6 +3,7 @@ import { supabase } from '@/lib/supabase';
 import fs from 'fs';
 import path from 'path';
 import { getFallbackPath, resilientDelete, resilientPost, resilientPut } from '@/lib/db-fallback';
+import { requireAuth } from '@/lib/rbac';
 
 // GET all stories
 export async function GET() {
@@ -39,8 +40,12 @@ export async function GET() {
   return NextResponse.json(stories);
 }
 
-// POST new story
+// POST new story (Admin Only)
 export async function POST(request: Request) {
+  const auth = await requireAuth(request, ['admin']);
+  if (!auth.authorized) {
+    return NextResponse.json({ success: false, error: auth.error || 'Unauthorized' }, { status: auth.status });
+  }
   try {
     const body = await request.json();
     
@@ -59,8 +64,12 @@ export async function POST(request: Request) {
   }
 }
 
-// PUT (Edit) story
+// PUT (Edit) story (Admin Only)
 export async function PUT(request: Request) {
+  const auth = await requireAuth(request, ['admin']);
+  if (!auth.authorized) {
+    return NextResponse.json({ success: false, error: auth.error || 'Unauthorized' }, { status: auth.status });
+  }
   try {
     const body = await request.json();
 
@@ -80,8 +89,12 @@ export async function PUT(request: Request) {
   }
 }
 
-// DELETE story
+// DELETE story (Admin Only)
 export async function DELETE(request: Request) {
+  const auth = await requireAuth(request, ['admin']);
+  if (!auth.authorized) {
+    return NextResponse.json({ success: false, error: auth.error || 'Unauthorized' }, { status: auth.status });
+  }
   try {
     const { searchParams } = new URL(request.url);
     const idStr = searchParams.get('id');

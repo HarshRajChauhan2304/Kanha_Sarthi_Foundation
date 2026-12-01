@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { supabase } from '@/lib/supabase';
 import { getResilientData, resilientDelete, resilientPost, resilientPut } from '@/lib/db-fallback';
+import { requireAuth } from '@/lib/rbac';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -26,8 +27,12 @@ export async function GET() {
   });
 }
 
-// POST a new success story
+// POST a new success story (Admin Only)
 export async function POST(request: Request) {
+  const auth = await requireAuth(request, ['admin']);
+  if (!auth.authorized) {
+    return NextResponse.json({ success: false, error: auth.error || 'Unauthorized' }, { status: auth.status });
+  }
   try {
     const body = await request.json();
     const { image, title, desc } = body;
@@ -48,8 +53,12 @@ export async function POST(request: Request) {
   }
 }
 
-// PUT (Edit) a success story
+// PUT (Edit) a success story (Admin Only)
 export async function PUT(request: Request) {
+  const auth = await requireAuth(request, ['admin']);
+  if (!auth.authorized) {
+    return NextResponse.json({ success: false, error: auth.error || 'Unauthorized' }, { status: auth.status });
+  }
   try {
     const body = await request.json();
     const { id, image, title, desc } = body;
@@ -71,8 +80,12 @@ export async function PUT(request: Request) {
   }
 }
 
-// DELETE a success story
+// DELETE a success story (Admin Only)
 export async function DELETE(request: Request) {
+  const auth = await requireAuth(request, ['admin']);
+  if (!auth.authorized) {
+    return NextResponse.json({ success: false, error: auth.error || 'Unauthorized' }, { status: auth.status });
+  }
   try {
     const { searchParams } = new URL(request.url);
     const idStr = searchParams.get('id');

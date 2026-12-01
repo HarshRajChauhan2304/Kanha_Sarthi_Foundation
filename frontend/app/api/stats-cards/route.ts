@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getFallbackPath, getResilientData, saveResilientFallback } from '@/lib/db-fallback';
 import { supabaseAdmin } from '@/lib/supabase';
+import { requireAuth } from '@/lib/rbac';
 import fs from 'fs';
 
 export const dynamic = 'force-dynamic';
@@ -170,8 +171,12 @@ export async function GET() {
   }
 }
 
-// POST add a new stats card
+// POST add a new stats card (Admin Only)
 export async function POST(request: Request) {
+  const auth = await requireAuth(request, ['admin']);
+  if (!auth.authorized) {
+    return NextResponse.json({ success: false, error: auth.error || 'Unauthorized' }, { status: auth.status });
+  }
   try {
     const body = await request.json();
     const { title, base_value, prefix, suffix, icon, category } = body;
@@ -200,8 +205,12 @@ export async function POST(request: Request) {
   }
 }
 
-// PUT modify an existing stats card
+// PUT modify an existing stats card (Admin Only)
 export async function PUT(request: Request) {
+  const auth = await requireAuth(request, ['admin']);
+  if (!auth.authorized) {
+    return NextResponse.json({ success: false, error: auth.error || 'Unauthorized' }, { status: auth.status });
+  }
   try {
     const body = await request.json();
     const { id, title, base_value, prefix, suffix, icon, category } = body;
@@ -234,8 +243,12 @@ export async function PUT(request: Request) {
   }
 }
 
-// DELETE a stats card
+// DELETE a stats card (Admin Only)
 export async function DELETE(request: Request) {
+  const auth = await requireAuth(request, ['admin']);
+  if (!auth.authorized) {
+    return NextResponse.json({ success: false, error: auth.error || 'Unauthorized' }, { status: auth.status });
+  }
   try {
     const { searchParams } = new URL(request.url);
     const idStr = searchParams.get('id');

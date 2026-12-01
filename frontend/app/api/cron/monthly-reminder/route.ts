@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabase';
 import fs from 'fs';
 import { getFallbackPath } from '@/lib/db-fallback';
+import { requireAuth } from '@/lib/rbac';
 
 // Safely load nodemailer if available
 let nodemailer: any = null;
@@ -29,11 +30,27 @@ function createTransporter() {
 
 export const dynamic = 'force-dynamic';
 
-export async function GET() {
+async function isAuthorizedCronOrAdmin(request: Request) {
+  const cronSecret = process.env.CRON_SECRET;
+  const authHeader = request.headers.get('authorization');
+  if (cronSecret && authHeader === `Bearer ${cronSecret}`) {
+    return true;
+  }
+  const auth = await requireAuth(request, ['admin']);
+  return auth.authorized;
+}
+
+export async function GET(request: Request) {
+  if (!(await isAuthorizedCronOrAdmin(request))) {
+    return NextResponse.json({ success: false, error: 'Unauthorized: Administrator or Cron secret required.' }, { status: 401 });
+  }
   return handleMonthlyReminders();
 }
 
-export async function POST() {
+export async function POST(request: Request) {
+  if (!(await isAuthorizedCronOrAdmin(request))) {
+    return NextResponse.json({ success: false, error: 'Unauthorized: Administrator or Cron secret required.' }, { status: 401 });
+  }
   return handleMonthlyReminders();
 }
 

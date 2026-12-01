@@ -3,6 +3,7 @@ import { supabaseAdmin } from '@/lib/supabase';
 import fs from 'fs';
 import path from 'path';
 import { getFallbackPath, getResilientData, resilientDelete, resilientPost, resilientPut } from '@/lib/db-fallback';
+import { requireAuth } from '@/lib/rbac';
 
 export const dynamic = 'force-dynamic';
 
@@ -69,8 +70,12 @@ export async function GET() {
   });
 }
 
-// POST new cause
+// POST new cause (Admin Only)
 export async function POST(request: Request) {
+  const auth = await requireAuth(request, ['admin']);
+  if (!auth.authorized) {
+    return NextResponse.json({ success: false, error: auth.error || 'Unauthorized' }, { status: auth.status });
+  }
   try {
     const body = await request.json();
     
@@ -92,8 +97,12 @@ export async function POST(request: Request) {
   }
 }
 
-// PUT (Edit) existing cause
+// PUT (Edit) existing cause (Admin Only)
 export async function PUT(request: Request) {
+  const auth = await requireAuth(request, ['admin']);
+  if (!auth.authorized) {
+    return NextResponse.json({ success: false, error: auth.error || 'Unauthorized' }, { status: auth.status });
+  }
   try {
     const body = await request.json();
 
@@ -116,8 +125,12 @@ export async function PUT(request: Request) {
   }
 }
 
-// DELETE cause
+// DELETE cause (Admin Only)
 export async function DELETE(request: Request) {
+  const auth = await requireAuth(request, ['admin']);
+  if (!auth.authorized) {
+    return NextResponse.json({ success: false, error: auth.error || 'Unauthorized' }, { status: auth.status });
+  }
   try {
     const { searchParams } = new URL(request.url);
     const idStr = searchParams.get('id');

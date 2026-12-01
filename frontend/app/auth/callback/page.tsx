@@ -25,12 +25,14 @@ export default function AuthCallback() {
           const fullName = googleUser.user_metadata?.full_name || googleUser.user_metadata?.name || userEmail.split('@')[0];
           const avatarUrl = googleUser.user_metadata?.avatar_url || googleUser.user_metadata?.picture || "";
 
-          // Sync with local backend
+          // Sync with local backend using verified OAuth access token
           const res = await fetch("/api/user/auth", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
+            credentials: "include",
             body: JSON.stringify({
               action: "google_sync",
+              access_token: session.access_token,
               email: userEmail,
               username: fullName,
               avatar: avatarUrl
@@ -40,17 +42,17 @@ export default function AuthCallback() {
           const data = await res.json();
           const savedUser = (data && data.success && data.user) ? data.user : {
             username: fullName,
-            email: userEmail,
             avatar: avatarUrl,
-            role: "Donor & Supporter"
+            role: "user"
           };
 
           createSession("user", savedUser);
 
-          // Check redirect param in URL
+          // Check redirect param in URL (prevent Open Redirect)
           const params = new URLSearchParams(window.location.search);
-          const redirect = params.get("redirect") || "/profile";
-          router.push(redirect);
+          const rawRedirect = params.get("redirect") || "/profile";
+          const safeRedirect = rawRedirect.startsWith("/") && !rawRedirect.startsWith("//") ? rawRedirect : "/profile";
+          router.push(safeRedirect);
         } else {
           setErrorMsg("No active session found. Please try signing in again.");
         }

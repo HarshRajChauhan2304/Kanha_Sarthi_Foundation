@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabase';
 import fs from 'fs';
 import { getFallbackPath } from '@/lib/db-fallback';
+import { requireAuth } from '@/lib/rbac';
 
 export const dynamic = 'force-dynamic';
 
@@ -26,6 +27,10 @@ export async function GET() {
 }
 
 export async function PUT(request: Request) {
+  const auth = await requireAuth(request, ['admin']);
+  if (!auth.authorized) {
+    return NextResponse.json({ success: false, error: auth.error || 'Unauthorized' }, { status: auth.status });
+  }
   try {
     const body = await request.json();
     const fallbackPath = getFallbackPath('monthly_donation.json');

@@ -2,7 +2,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { motion, AnimatePresence } from 'framer-motion';
-import { isSessionExpired, clearAllSessions } from "@/lib/session";
+import { isSessionExpired, clearAllSessions, verifyServerSession } from "@/lib/session";
 
 import DonorDeliveryPopup from "@/components/DonorDeliveryPopup";
 import BirthdayWishModal from "@/components/BirthdayWishModal";
@@ -55,88 +55,87 @@ export default function UserProfilePage() {
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    // Check authentication & session validity
+    // Check session timeout & verify server HttpOnly session cookie
     if (isSessionExpired()) {
+      clearAllSessions();
       router.push("/signin?expired=1");
       return;
     }
-    const authState = localStorage.getItem("auth");
-    if (authState !== "true") {
-      router.push("/signin");
-      return;
-    }
 
-    // Load credentials
-    const storedEmail = localStorage.getItem("user_email") || "user@example.com";
-    const storedName = localStorage.getItem("user_name") || "Vikram Singh";
-    const storedPhone = localStorage.getItem("user_phone") || "+91 98765 43210";
-    const storedGender = localStorage.getItem("user_gender") || "Male";
-    const storedDob = localStorage.getItem("user_dob") || "";
-    const storedBio = localStorage.getItem("user_bio") || "Proud donor. Believer in direct grassroots impact.";
-    const storedAvatar = localStorage.getItem("user_avatar") || "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150&auto=format&fit=crop&q=80";
-    const storedRoleRaw = localStorage.getItem("user_role") || localStorage.getItem("session_role") || "Donor & Supporter";
+    let active = true;
+    const initProfile = async () => {
+      const session = await verifyServerSession();
+      if (!active) return;
+      if (!session.authenticated || !session.user) {
+        router.push("/signin");
+        return;
+      }
 
-    let displayRole = storedRoleRaw;
-    if (displayRole.toLowerCase() === 'admin') displayRole = 'Administrator';
-    else if (displayRole.toLowerCase() === 'volunteer') displayRole = 'Volunteer Member';
-    else if (displayRole.toLowerCase() === 'director') displayRole = 'Managing Director';
-    else if (displayRole.toLowerCase() === 'user') displayRole = 'Donor & Supporter';
-    setRole(displayRole);
+      const u = session.user;
+      const storedEmail = u.email || "";
+      const storedName = u.username || u.name || "Valued Supporter";
+      const storedPhone = u.phone || "";
+      const storedGender = u.gender || "Male";
+      const storedDob = u.dob || "";
+      const storedBio = u.bio || "Proud donor. Believer in direct grassroots impact.";
+      const storedAvatar = u.avatar || u.profile_photo || "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150&auto=format&fit=crop&q=80";
 
-    setName(storedName);
-    setEmail(storedEmail);
-    setPhone(storedPhone);
-    setGender(storedGender);
-    setDob(storedDob);
-    setBio(storedBio);
-    setAvatar(storedAvatar);
+      let displayRole: string = session.role || "user";
+      if (displayRole === 'admin') displayRole = 'Administrator';
+      else if (displayRole === 'volunteer') displayRole = 'Volunteer Member';
+      else displayRole = 'Donor & Supporter';
+      setRole(displayRole);
 
-    // Initialize edit fields
-    setEditName(storedName);
-    setEditEmail(storedEmail);
-    setEditPhone(storedPhone);
-    setEditGender(storedGender);
-    setEditDob(storedDob);
-    setEditBio(storedBio);
+      setName(storedName);
+      setEmail(storedEmail);
+      setPhone(storedPhone);
+      setGender(storedGender);
+      setDob(storedDob);
+      setBio(storedBio);
+      setAvatar(storedAvatar);
 
-    // Analyze DOB for Birthday Popup & In-Page Celebration Banner
-    if (storedDob) {
-      const today = new Date();
-      const todayMMDD = `${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
-      
-      let dobMMDD = "";
-      if (storedDob.includes("-")) {
-        const parts = storedDob.split("-");
-        if (parts.length === 3) {
-          if (parts[0].length === 4) dobMMDD = `${parts[1].padStart(2, '0')}-${parts[2].padStart(2, '0')}`;
-          else if (parts[2].length === 4) dobMMDD = `${parts[1].padStart(2, '0')}-${parts[0].padStart(2, '0')}`;
+      setEditName(storedName);
+      setEditEmail(storedEmail);
+      setEditPhone(storedPhone);
+      setEditGender(storedGender);
+      setEditDob(storedDob);
+      setEditBio(storedBio);
+
+      // Analyze DOB for Birthday Popup & In-Page Celebration Banner
+      if (storedDob) {
+        const today = new Date();
+        const todayMMDD = `${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+        let dobMMDD = "";
+        if (storedDob.includes("-")) {
+          const parts = storedDob.split("-");
+          if (parts.length === 3) {
+            if (parts[0].length === 4) dobMMDD = `${parts[1].padStart(2, '0')}-${parts[2].padStart(2, '0')}`;
+            else if (parts[2].length === 4) dobMMDD = `${parts[1].padStart(2, '0')}-${parts[0].padStart(2, '0')}`;
+          }
+        }
+        if (dobMMDD === todayMMDD) {
+          setIsBirthdayToday(true);
+          setShowBirthdayModal(true);
+          fetch('/api/cron/birthday', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'include',
+            body: JSON.stringify({
+              name: storedName,
+              email: storedEmail,
+              phone: storedPhone,
+              dob: storedDob,
+              type: 'User'
+            })
+          }).catch(() => {});
         }
       }
 
-      if (dobMMDD === todayMMDD) {
-        setIsBirthdayToday(true);
-        setShowBirthdayModal(true);
-        // Call cron API with user details to sync and notify
-        fetch('/api/cron/birthday', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            name: storedName || name,
-            email: storedEmail || email,
-            phone: storedPhone || phone,
-            dob: storedDob,
-            type: 'User'
-          })
-        }).catch(() => {});
-      }
-    }
-
-    // Fetch real donation history from server
-    const fetchUserDonations = async () => {
+      // Fetch real donation history from server
       try {
         let completedTasks: any[] = [];
         try {
-          const tasksRes = await fetch('/api/volunteer/tasks', { cache: 'no-store' });
+          const tasksRes = await fetch('/api/volunteer/tasks', { credentials: 'include', cache: 'no-store' });
           if (tasksRes.ok) {
             const tasksData = await tasksRes.json();
             if (tasksData.success && Array.isArray(tasksData.tasks)) {
@@ -147,11 +146,10 @@ export default function UserProfilePage() {
           console.error("Error fetching completed tasks:", e);
         }
 
-        const res = await fetch(`/api/donations/by-user?email=${encodeURIComponent(storedEmail)}&phone=${encodeURIComponent(storedPhone)}&name=${encodeURIComponent(storedName)}`, { cache: 'no-store' });
+        const res = await fetch(`/api/donations/by-user?email=${encodeURIComponent(storedEmail)}`, { credentials: 'include', cache: 'no-store' });
         if (res.ok && res.headers.get("content-type")?.includes("application/json")) {
           const data = await res.json();
           if (data.success && Array.isArray(data.donations) && data.donations.length > 0) {
-            // Check for monthly recurring donation
             const monthlyRecord = data.donations.find((d: any) => {
               const text = `${d.donation_for || ''} ${d.title || ''}`.toLowerCase();
               return text.includes("monthly") || text.includes("subscription") || text.includes("recurring");
@@ -172,8 +170,6 @@ export default function UserProfilePage() {
 
             const mapped: DonationItem[] = data.donations.map((d: any) => {
               const numAmt = d.amount ? String(d.amount).replace(/[^0-9]/g, "") : "";
-              
-              // Find matching task specifically for this donation
               const matchedTask = completedTasks.find((t: any) => {
                 if (t.donation_id && String(t.donation_id) === String(d.id)) return true;
                 if (numAmt && t.donation_amount && String(t.donation_amount).replace(/[^0-9]/g, "") === numAmt) return true;
@@ -198,34 +194,15 @@ export default function UserProfilePage() {
             return;
           }
         }
+        setDonations([]);
       } catch (err) {
         console.error("Error fetching user donations from server:", err);
-      }
-
-      // Fallback to localStorage or defaults
-      const historyKey = `user_donations_${storedEmail.trim().toLowerCase()}`;
-      const storedHistory = localStorage.getItem(historyKey);
-      if (storedHistory) {
-        try {
-          setDonations(JSON.parse(storedHistory));
-        } catch (err) {
-          console.error("Error reading donations history:", err);
-        }
-      } else {
-        if (storedEmail === "user@example.com") {
-          const defaults = [
-            { title: "Clean Water for Families Project", amount: "Rs. 500.00", date: "June 28, 2026", status: "Completed" },
-            { title: "Support Local Education Fund", amount: "Rs. 250.00", date: "May 14, 2026", status: "Completed" }
-          ];
-          setDonations(defaults);
-          localStorage.setItem(historyKey, JSON.stringify(defaults));
-        } else {
-          setDonations([]);
-        }
+        setDonations([]);
       }
     };
 
-    fetchUserDonations();
+    initProfile();
+    return () => { active = false; };
   }, [router]);
 
   const triggerAlert = (msg: string) => {
@@ -256,25 +233,20 @@ export default function UserProfilePage() {
         setAvatar(data.url);
         localStorage.setItem("user_avatar", data.url);
 
-        // Update database immediately with new avatar
-        const currentEmail = localStorage.getItem("user_email") || "user@example.com";
-        const storedName = localStorage.getItem("user_name") || "Vikram Singh";
-        const storedPhone = localStorage.getItem("user_phone") || "+91 98765 43210";
-        const storedGender = localStorage.getItem("user_gender") || "Male";
-        const storedBio = localStorage.getItem("user_bio") || "";
-
+        // Update database immediately with new avatar using verified React state (never store PII in localStorage)
         await fetch('/api/user/auth', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
           body: JSON.stringify({
             action: "update",
-            currentEmail,
-            username: storedName,
-            email: currentEmail,
-            phone: storedPhone,
+            currentEmail: email,
+            username: name,
+            email: email,
+            phone: phone,
             avatar: data.url,
-            gender: storedGender,
-            bio: storedBio
+            gender: gender,
+            bio: bio
           })
         });
 
@@ -298,15 +270,14 @@ export default function UserProfilePage() {
       return;
     }
 
-    const currentEmail = localStorage.getItem("user_email") || "user@example.com";
-
     try {
       const res = await fetch('/api/user/auth', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
         body: JSON.stringify({
           action: "update",
-          currentEmail,
+          currentEmail: email,
           username: editName,
           email: editEmail,
           phone: editPhone,
@@ -326,12 +297,8 @@ export default function UserProfilePage() {
         setDob(editDob);
         setBio(editBio);
 
+        // Keep ONLY non-PII UI display hints in localStorage
         localStorage.setItem("user_name", editName);
-        localStorage.setItem("user_email", editEmail);
-        localStorage.setItem("user_phone", editPhone);
-        localStorage.setItem("user_gender", editGender);
-        localStorage.setItem("user_dob", editDob);
-        localStorage.setItem("user_bio", editBio);
         localStorage.setItem("user_avatar", avatar);
 
         setIsEditing(false);

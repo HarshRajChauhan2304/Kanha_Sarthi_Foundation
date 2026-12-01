@@ -3,6 +3,7 @@ import { supabase, supabaseAdmin } from '@/lib/supabase';
 import fs from 'fs';
 import path from 'path';
 import { getFallbackPath } from '@/lib/db-fallback';
+import { requireAuth } from '@/lib/rbac';
 
 const getLocalStarVolunteers = (): any[] => {
   try {
@@ -53,8 +54,10 @@ function mapToStar(vol: any, tasksCount: number, genderLabel: string) {
   };
 }
 
-export async function GET() {
+export async function GET(request: Request) {
   try {
+    const auth = await requireAuth(request, ['admin']);
+    const isAdmin = auth.authorized;
     let manualStars: any[] = [];
     let useFallback = false;
 
@@ -218,9 +221,15 @@ export async function GET() {
       }
     }
 
+    const scrubStar = (s: any) => {
+      if (!s || isAdmin) return s;
+      const { email, phone, ...safe } = s;
+      return safe;
+    };
+
     return NextResponse.json({
       success: true,
-      stars: [maleStar, femaleStar]
+      stars: [scrubStar(maleStar), scrubStar(femaleStar)]
     });
   } catch (error: any) {
     return NextResponse.json({ success: false, error: error.message }, { status: 500 });
@@ -228,6 +237,10 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
+  const auth = await requireAuth(request, ['admin']);
+  if (!auth.authorized) {
+    return NextResponse.json({ success: false, error: auth.error || 'Unauthorized' }, { status: auth.status });
+  }
   try {
     const body = await request.json();
     const { name, gender, email, phone, profile_photo, grade, reason, week_label, volunteer_id } = body;
@@ -282,6 +295,10 @@ export async function POST(request: Request) {
 }
 
 export async function PUT(request: Request) {
+  const auth = await requireAuth(request, ['admin']);
+  if (!auth.authorized) {
+    return NextResponse.json({ success: false, error: auth.error || 'Unauthorized' }, { status: auth.status });
+  }
   try {
     const body = await request.json();
     const { id, name, gender, email, phone, profile_photo, grade, reason, week_label, tasks_completed, volunteer_id } = body;
@@ -351,6 +368,10 @@ export async function PUT(request: Request) {
 }
 
 export async function DELETE(request: Request) {
+  const auth = await requireAuth(request, ['admin']);
+  if (!auth.authorized) {
+    return NextResponse.json({ success: false, error: auth.error || 'Unauthorized' }, { status: auth.status });
+  }
   try {
     const { searchParams } = new URL(request.url);
     const idStr = searchParams.get('id');

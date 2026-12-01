@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { supabase } from '@/lib/supabase';
 import { getResilientData, resilientDelete, resilientPost, resilientPut } from '@/lib/db-fallback';
+import { requireAuth } from '@/lib/rbac';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -26,8 +27,12 @@ export async function GET() {
   });
 }
 
-// POST a new page text configuration setting
+// POST a new page text configuration setting (Admin Only)
 export async function POST(request: Request) {
+  const auth = await requireAuth(request, ['admin']);
+  if (!auth.authorized) {
+    return NextResponse.json({ success: false, error: auth.error || 'Unauthorized' }, { status: auth.status });
+  }
   try {
     const body = await request.json();
     const { key, value, title } = body;
@@ -49,8 +54,12 @@ export async function POST(request: Request) {
   }
 }
 
-// PUT (Edit) a specific page text mapping settings
+// PUT (Edit) a specific page text mapping settings (Admin Only)
 export async function PUT(request: Request) {
+  const auth = await requireAuth(request, ['admin']);
+  if (!auth.authorized) {
+    return NextResponse.json({ success: false, error: auth.error || 'Unauthorized' }, { status: auth.status });
+  }
   try {
     const body = await request.json();
     const { key, value, title } = body;
@@ -73,8 +82,12 @@ export async function PUT(request: Request) {
   }
 }
 
-// DELETE a specific page text configuration setting
+// DELETE a specific page text configuration setting (Admin Only)
 export async function DELETE(request: Request) {
+  const auth = await requireAuth(request, ['admin']);
+  if (!auth.authorized) {
+    return NextResponse.json({ success: false, error: auth.error || 'Unauthorized' }, { status: auth.status });
+  }
   try {
     const { searchParams } = new URL(request.url);
     const key = searchParams.get('key');

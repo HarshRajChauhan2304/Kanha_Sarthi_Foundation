@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabase';
 import { checkRateLimit, getClientIp } from '@/lib/rate-limiter';
+import { requireAuth } from '@/lib/rbac';
 
 // Allowed MIME types and extensions
 const ALLOWED_MIME_TYPES = new Set([
@@ -63,14 +64,10 @@ export async function OPTIONS() {
 
 export async function POST(request: Request) {
   try {
-    // 1. IP-based Rate Limiting (higher allowance for admin/volunteer multi-photo uploads)
+    // 1. IP-based Rate Limiting (higher allowance only for authenticated admin/volunteer staff)
     const clientIp = getClientIp(request);
-    const referer = request.headers.get('referer') || '';
-    const isStaffPanel =
-      request.headers.get('x-admin-request') === 'true' ||
-      referer.includes('/admin') ||
-      referer.includes('/volunteer');
-    const maxUploadsPerHour = isStaffPanel ? 150 : 30;
+    const staffAuth = await requireAuth(request, ['admin', 'volunteer']);
+    const maxUploadsPerHour = staffAuth.authorized ? 150 : 30;
     const rateLimit = checkRateLimit(`upload:${clientIp}`, maxUploadsPerHour, 60 * 60 * 1000);
     if (!rateLimit.allowed) {
       return NextResponse.json(

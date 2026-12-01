@@ -6,7 +6,7 @@ import { getFallbackPath } from '@/lib/db-fallback';
 import { hashPassword, verifyPassword, isPasswordHashed, sanitizeUser } from '@/lib/security';
 import { isAuthLocked, recordFailedAuth, clearFailedAuth, getClientIp } from '@/lib/rate-limiter';
 import { sanitizeString } from '@/lib/sanitize';
-import { generateAuthToken, requireAuth } from '@/lib/rbac';
+import { generateAuthToken, requireAuth, attachAuthCookies } from '@/lib/rbac';
 import { logAuditEvent } from '@/lib/audit-logger';
 
 const getLocalUsers = (): any[] => {
@@ -145,7 +145,6 @@ export async function POST(request: Request) {
 
       const response = NextResponse.json({ 
         success: true, 
-        token: userToken,
         user: {
           id: user.id,
           username: user.username,
@@ -159,15 +158,7 @@ export async function POST(request: Request) {
         }
       });
 
-      response.cookies.set('auth_token', userToken, {
-        httpOnly: true,
-        sameSite: 'strict',
-        secure: process.env.NODE_ENV === 'production',
-        maxAge: 86400,
-        path: '/'
-      });
-
-      return response;
+      return attachAuthCookies(response, userToken, 'user');
     }
 
     if (action === "signup") {
@@ -244,7 +235,9 @@ export async function POST(request: Request) {
           };
           const updatedLocal = localUsers.map(u => u.id === newUser.id ? parsedData : u);
           saveLocalUsers(updatedLocal);
-          return NextResponse.json({ success: true, user: sanitizeUser(parsedData) });
+          const signupToken = generateAuthToken({ id: parsedData.id, email: parsedData.email, username: parsedData.username, role: 'user' });
+          const res = NextResponse.json({ success: true, user: sanitizeUser(parsedData) });
+          return attachAuthCookies(res, signupToken, 'user');
         } else {
           console.warn("Supabase users insert error:", error?.message);
         }
@@ -252,24 +245,35 @@ export async function POST(request: Request) {
         console.warn("Supabase insert bypassed:", dbErr.message);
       }
 
-      return NextResponse.json({ success: true, user: sanitizeUser(newUser), warning: "Saved to local fallback" });
+      const fallbackToken = generateAuthToken({ id: newUser.id, email: newUser.email, username: newUser.username, role: 'user' });
+      const fallbackRes = NextResponse.json({ success: true, user: sanitizeUser(newUser), warning: "Saved to local fallback" });
+      return attachAuthCookies(fallbackRes, fallbackToken, 'user');
     }
 
     if (action === "google_sync") {
-      const cleanEmail = (email || "").trim().toLowerCase();
-      if (!cleanEmail) {
-        return NextResponse.json({ success: false, error: "Email is required." }, { status: 400 });
+      // Strictly verify Google/Supabase OAuth access token server-side so callers cannot forge an email
+      const accessToken = typeof body.access_token === 'string' ? body.access_token.trim() : '';
+      if (!accessToken) {
+        return NextResponse.json({ success: false, error: "Verified OAuth access token is required." }, { status: 401 });
       }
+      const { data: authData, error: authErr } = await supabaseAdmin.auth.getUser(accessToken);
+      const verifiedEmail = authData?.user?.email?.trim().toLowerCase();
+      if (authErr || !verifiedEmail) {
+        return NextResponse.json({ success: false, error: "Invalid or expired OAuth session." }, { status: 401 });
+      }
+      const cleanEmail = verifiedEmail;
+      const metaName = authData.user.user_metadata?.full_name || authData.user.user_metadata?.name;
+      const metaAvatar = authData.user.user_metadata?.avatar_url || authData.user.user_metadata?.picture;
 
       let matched = localUsers.find((u: any) => u.email?.trim().toLowerCase() === cleanEmail);
       if (!matched) {
         matched = {
           id: Date.now(),
-          username: username || cleanEmail.split('@')[0],
+          username: sanitizeString(metaName || username || cleanEmail.split('@')[0], 60),
           email: cleanEmail,
-          phone: phone || "",
-          avatar: body.avatar || "",
-          role: "Donor & Supporter",
+          phone: "",
+          avatar: metaAvatar || body.avatar || "",
+          role: "user",
           auth_provider: "google",
           created_at: new Date().toISOString()
         };
@@ -285,16 +289,23 @@ export async function POST(request: Request) {
           }]);
         } catch (e) {}
       } else {
-        // Update avatar or name if provided
-        if (body.avatar && !matched.avatar) matched.avatar = body.avatar;
-        if (username && matched.username === cleanEmail.split('@')[0]) matched.username = username;
+        if (metaAvatar && !matched.avatar) matched.avatar = metaAvatar;
+        if (metaName && matched.username === cleanEmail.split('@')[0]) matched.username = sanitizeString(metaName, 60);
         saveLocalUsers(localUsers);
       }
 
-      return NextResponse.json({
-        success: true,
-        user: matched
+      const oauthToken = generateAuthToken({
+        id: matched.id,
+        email: matched.email,
+        username: matched.username,
+        role: 'user'
       });
+
+      const res = NextResponse.json({
+        success: true,
+        user: sanitizeUser(matched)
+      });
+      return attachAuthCookies(res, oauthToken, 'user');
     }
 
     if (action === "update") {
@@ -406,12 +417,7 @@ export async function POST(request: Request) {
         return NextResponse.json({ success: false, error: "Please enter your email." }, { status: 400 });
       }
 
-      const exists = localUsers.some((u: any) => u.email?.trim().toLowerCase() === email.trim().toLowerCase());
-      if (!exists) {
-        return NextResponse.json({ success: false, error: "No account found with this email." }, { status: 404 });
-      }
-
-      return NextResponse.json({ success: true, message: "Recovery email link dispatched successfully." });
+      return NextResponse.json({ success: true, message: "If an account exists with this email, recovery instructions have been dispatched." });
     }
 
     return NextResponse.json({ success: false, error: "Invalid auth action." }, { status: 400 });

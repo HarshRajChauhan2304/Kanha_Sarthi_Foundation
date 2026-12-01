@@ -1,7 +1,7 @@
 "use client";
 import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { createSession, clearAllSessions, isSessionExpired } from '@/lib/session';
+import { createSession, clearAllSessions, isSessionExpired, verifyServerSession } from '@/lib/session';
 import causesDataFallback from '@/data/causes.json';
 
 // Models
@@ -447,13 +447,8 @@ export default function AdminPanelPage() {
   }, [isViewCertModalOpen, viewingCertVol]);
 
   const getAdminAuthHeaders = (extra: Record<string, string> = {}) => {
-    const token = typeof window !== 'undefined'
-      ? (localStorage.getItem('admin_token') || localStorage.getItem('auth_token') || sessionStorage.getItem('admin_token'))
-      : null;
     return {
       'Content-Type': 'application/json',
-      'x-admin-request': 'true',
-      ...(token ? { 'Authorization': `Bearer ${token}`, 'x-admin-token': token } : {}),
       ...extra
     };
   };
@@ -542,26 +537,31 @@ export default function AdminPanelPage() {
   const [adminPhone, setAdminPhone] = useState("");
   const [isAdminPhotoUploading, setIsAdminPhotoUploading] = useState(false);
 
-  // Check login state on mount
+  // Verify Admin session strictly via server HttpOnly cookie on mount
   useEffect(() => {
     if (isSessionExpired()) {
       clearAllSessions();
       window.location.href = "/signin?expired=1";
       return;
     }
-    const authState = localStorage.getItem("admin_auth");
-    if (authState === "true") {
-      setIsLoggedIn(true);
-    }
-    const storedUsername = localStorage.getItem("admin_username") || "Admin";
-    const storedEmail = localStorage.getItem("admin_email") || "admin@kanhafoundation.org";
-    const storedAvatar = localStorage.getItem("admin_avatar") || "https://images.unsplash.com/photo-1519085360753-af0119f7cbe7?w=150&auto=format&fit=crop&q=80";
-    const storedPhone = localStorage.getItem("admin_phone") || "";
-    setAdminUsername(storedUsername);
-    setAdminEmail(storedEmail);
-    setAdminAvatar(storedAvatar);
-    setAdminPhone(storedPhone);
-    setIsMounted(true);
+    let active = true;
+    verifyServerSession()
+      .then((session) => {
+        if (!active) return;
+        if (session.authenticated && session.role === "admin" && session.user) {
+          setIsLoggedIn(true);
+          setAdminUsername(session.user.username || "Admin");
+          setAdminEmail(session.user.email || "");
+          setAdminAvatar(session.user.avatar || "https://images.unsplash.com/photo-1519085360753-af0119f7cbe7?w=150&auto=format&fit=crop&q=80");
+          setAdminPhone(session.user.phone || "");
+        } else {
+          setIsLoggedIn(false);
+        }
+      })
+      .finally(() => {
+        if (active) setIsMounted(true);
+      });
+    return () => { active = false; };
   }, []);
 
   // Fetch Helper
@@ -839,6 +839,7 @@ export default function AdminPanelPage() {
         const res = await fetch('/api/admin/auth', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
           body: JSON.stringify({ action: "signin", username: authUsername, password: authPassword })
         });
         const data = await res.json();
@@ -849,16 +850,12 @@ export default function AdminPanelPage() {
 
           createSession("admin", {
             username: finalUsername,
-            email: finalEmail,
             avatar: finalAvatar,
-            token: data.token
           });
-          if (data.token) {
-            localStorage.setItem("admin_token", data.token);
-          }
 
           setAdminUsername(finalUsername);
           setAdminEmail(finalEmail);
+          setAdminPhone(data.phone || "");
           setAdminAvatar(finalAvatar || "https://images.unsplash.com/photo-1519085360753-af0119f7cbe7?w=150&auto=format&fit=crop&q=80");
 
           window.dispatchEvent(new Event("user_avatar_update"));
@@ -4388,20 +4385,17 @@ export default function AdminPanelPage() {
                               setAdminAvatar(data.url);
                               localStorage.setItem("admin_avatar", data.url);
 
-                              // Save immediately to DB
-                              const currentEmail = localStorage.getItem("admin_email") || "admin@kanha.org";
-                              const storedUsername = localStorage.getItem("admin_username") || "Admin";
-                              const storedPhone = localStorage.getItem("admin_phone") || "";
-
+                              // Save immediately to DB (no PII stored in localStorage)
                               await fetch('/api/admin/auth', {
                                 method: 'POST',
                                 headers: { 'Content-Type': 'application/json' },
+                                credentials: 'include',
                                 body: JSON.stringify({
                                   action: "update",
-                                  currentEmail,
-                                  username: storedUsername,
-                                  email: currentEmail,
-                                  phone: storedPhone,
+                                  currentEmail: adminEmail,
+                                  username: adminUsername,
+                                  email: adminEmail,
+                                  phone: adminPhone,
                                   avatar: data.url
                                 })
                               });
@@ -4426,14 +4420,14 @@ export default function AdminPanelPage() {
                   <form
                     onSubmit={async (e) => {
                       e.preventDefault();
-                      const currentEmail = localStorage.getItem("admin_email") || "admin@kanha.org";
                       try {
                         const res = await fetch('/api/admin/auth', {
                           method: 'POST',
                           headers: { 'Content-Type': 'application/json' },
+                          credentials: 'include',
                           body: JSON.stringify({
                             action: "update",
-                            currentEmail,
+                            currentEmail: adminEmail,
                             username: adminUsername,
                             email: adminEmail,
                             phone: adminPhone,
@@ -4443,8 +4437,6 @@ export default function AdminPanelPage() {
                         const data = await res.json();
                         if (data.success) {
                           localStorage.setItem("admin_username", adminUsername);
-                          localStorage.setItem("admin_email", adminEmail);
-                          localStorage.setItem("admin_phone", adminPhone);
                           localStorage.setItem("admin_avatar", adminAvatar);
                           triggerAlert("Admin profile details saved successfully!");
                           window.dispatchEvent(new Event("user_avatar_update"));
@@ -4628,7 +4620,7 @@ export default function AdminPanelPage() {
                             formData.append('file', file);
                             const res = await fetch('/api/upload', {
                               method: 'POST',
-                              headers: { 'x-admin-request': 'true' },
+                              credentials: 'include',
                               body: formData,
                             });
                             const data = await res.json();

@@ -3,6 +3,7 @@ import { supabaseAdmin } from '@/lib/supabase';
 import fs from 'fs';
 import path from 'path';
 import { getFallbackPath } from '@/lib/db-fallback';
+import { requireAuth } from '@/lib/rbac';
 
 // Safely load nodemailer if available
 let nodemailer: any = null;
@@ -146,16 +147,36 @@ WhatsApp Direct Link: ${waLink}
 }
 
 export async function GET(request: Request) {
+  const cronSecret = process.env.CRON_SECRET;
+  const authHeader = request.headers.get('authorization');
+  const isCron = Boolean(cronSecret && authHeader === `Bearer ${cronSecret}`);
+  const auth = await requireAuth(request, ['admin']);
+  if (!isCron && !auth.authorized) {
+    return NextResponse.json({ success: false, error: 'Unauthorized: Administrator or Cron secret required.' }, { status: 401 });
+  }
   const url = new URL(request.url);
   const targetDate = url.searchParams.get('date');
   return handleBirthdayCheck(null, targetDate);
 }
 
 export async function POST(request: Request) {
+  const cronSecret = process.env.CRON_SECRET;
+  const authHeader = request.headers.get('authorization');
+  const isCron = Boolean(cronSecret && authHeader === `Bearer ${cronSecret}`);
+  const auth = await requireAuth(request, ['admin', 'user', 'volunteer']);
+  if (!isCron && !auth.authorized) {
+    return NextResponse.json({ success: false, error: 'Unauthorized: Authentication required.' }, { status: 401 });
+  }
   let body: any = null;
   try {
     body = await request.json();
   } catch (e) {}
+  // Non-admins can only trigger birthday check for their own email and never list other users' PII
+  if (!isCron && auth.user?.role !== 'admin') {
+    const safeEmail = auth.user?.email || '';
+    const res = await handleBirthdayCheck(body ? { ...body, email: safeEmail } : { email: safeEmail });
+    return res;
+  }
   return handleBirthdayCheck(body);
 }
 

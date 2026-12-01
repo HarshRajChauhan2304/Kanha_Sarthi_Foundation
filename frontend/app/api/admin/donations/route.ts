@@ -3,11 +3,16 @@ import { supabase, supabaseAdmin } from '@/lib/supabase';
 import fs from 'fs';
 import path from 'path';
 import { resilientDelete, resilientPost, resilientPut, getFallbackPath } from '@/lib/db-fallback';
+import { requireAuth } from '@/lib/rbac';
 
 export const dynamic = 'force-dynamic';
 
-// GET all donations
-export async function GET() {
+// GET all donations (Admin Only)
+export async function GET(request: Request) {
+  const auth = await requireAuth(request, ['admin']);
+  if (!auth.authorized) {
+    return NextResponse.json({ success: false, error: auth.error || 'Unauthorized' }, { status: auth.status });
+  }
   let donations: any[] = [];
   let useFallback = false;
 
@@ -69,8 +74,12 @@ export async function GET() {
   });
 }
 
-// POST new donation
+// POST new donation (Admin Only)
 export async function POST(request: Request) {
+  const auth = await requireAuth(request, ['admin']);
+  if (!auth.authorized) {
+    return NextResponse.json({ success: false, error: auth.error || 'Unauthorized' }, { status: auth.status });
+  }
   try {
     const body = await request.json();
     
@@ -118,8 +127,12 @@ export async function POST(request: Request) {
   }
 }
 
-// PUT (Edit) donation
+// PUT (Edit) donation (Admin Only)
 export async function PUT(request: Request) {
+  const auth = await requireAuth(request, ['admin']);
+  if (!auth.authorized) {
+    return NextResponse.json({ success: false, error: auth.error || 'Unauthorized' }, { status: auth.status });
+  }
   try {
     const body = await request.json();
     const { id, ...rest } = body;
@@ -165,8 +178,12 @@ export async function PUT(request: Request) {
   }
 }
 
-// DELETE donation
+// DELETE donation (Admin Only)
 export async function DELETE(request: Request) {
+  const auth = await requireAuth(request, ['admin']);
+  if (!auth.authorized) {
+    return NextResponse.json({ success: false, error: auth.error || 'Unauthorized' }, { status: auth.status });
+  }
   try {
     let idStr = null;
     try {

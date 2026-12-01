@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getResilientData, saveResilientFallback } from '@/lib/db-fallback';
+import { requireAuth } from '@/lib/rbac';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -40,8 +41,12 @@ export async function GET() {
   }
 }
 
-// POST: Add new campaign or reorder/bulk update
+// POST: Add new campaign or reorder/bulk update (Admin Only)
 export async function POST(request: Request) {
+  const auth = await requireAuth(request, ['admin']);
+  if (!auth.authorized) {
+    return NextResponse.json({ success: false, error: auth.error || 'Unauthorized' }, { status: auth.status });
+  }
   try {
     const body = await request.json();
     const raw = await getResilientData('spotlight_campaign.json', DEFAULT_CAMPAIGNS);
@@ -78,8 +83,12 @@ export async function POST(request: Request) {
   }
 }
 
-// PUT: Update an existing campaign by ID
+// PUT: Update an existing campaign by ID (Admin Only)
 export async function PUT(request: Request) {
+  const auth = await requireAuth(request, ['admin']);
+  if (!auth.authorized) {
+    return NextResponse.json({ success: false, error: auth.error || 'Unauthorized' }, { status: auth.status });
+  }
   try {
     const body = await request.json();
     const raw = await getResilientData('spotlight_campaign.json', DEFAULT_CAMPAIGNS);
@@ -120,8 +129,12 @@ export async function PUT(request: Request) {
   }
 }
 
-// DELETE: Remove campaign by ID
+// DELETE: Remove campaign by ID (Admin Only)
 export async function DELETE(request: Request) {
+  const auth = await requireAuth(request, ['admin']);
+  if (!auth.authorized) {
+    return NextResponse.json({ success: false, error: auth.error || 'Unauthorized' }, { status: auth.status });
+  }
   try {
     const { searchParams } = new URL(request.url);
     const id = searchParams.get('id');

@@ -51,19 +51,20 @@ export default function SignIn() {
     }
   }, []);
 
-  // Post-auth routing
+  // Post-auth routing (skipServerLogout=true so we don't race and invalidate the newly issued HttpOnly cookie!)
   const handleAuthSuccess = (data: any) => {
-    clearAllSessions();
+    clearAllSessions(true);
     if (data.role === "admin") {
-      createSession("admin", { ...data.user, token: data.token });
+      createSession("admin", data.user);
       router.push("/admin");
     } else if (data.role === "volunteer") {
-      createSession("volunteer", { ...data.user, token: data.token });
+      createSession("volunteer", data.user);
       router.push("/volunteer/profile");
     } else {
-      createSession("user", { ...data.user, token: data.token });
-      if (redirectPath && (redirectPath.startsWith("/donate") || redirectPath.startsWith("/causes"))) {
-        router.push(redirectPath);
+      createSession("user", data.user);
+      const safeRedirect = redirectPath && redirectPath.startsWith("/") && !redirectPath.startsWith("//") ? redirectPath : "/profile";
+      if (safeRedirect.startsWith("/donate") || safeRedirect.startsWith("/causes")) {
+        router.push(safeRedirect);
       } else {
         router.push("/profile");
       }
@@ -144,13 +145,11 @@ export default function SignIn() {
       setLoading(false);
 
       if (data.success && data.user) {
-        createSession("user", {
-          ...data.user,
-          phone: signupPhone.trim(),
-          dob: data.user.dob || signupDob.trim(),
-        });
-        if (redirectPath && (redirectPath.startsWith("/donate") || redirectPath.startsWith("/causes"))) {
-          router.push(redirectPath);
+        clearAllSessions(true);
+        createSession("user", data.user);
+        const safeRedirect = redirectPath && redirectPath.startsWith("/") && !redirectPath.startsWith("//") ? redirectPath : "/profile";
+        if (safeRedirect.startsWith("/donate") || safeRedirect.startsWith("/causes")) {
+          router.push(safeRedirect);
         } else {
           router.push("/profile");
         }

@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
+import { verifyServerSession } from "@/lib/session";
 
 export default function AdminLogoPage() {
   const router = useRouter();
@@ -10,15 +11,19 @@ export default function AdminLogoPage() {
   const [previewUrl, setPreviewUrl] = useState<string>("");
   const [uploading, setUploading] = useState(false);
 
-  // Verify admin session on mount
+  // Verify admin session strictly via server HttpOnly cookie on mount
   useEffect(() => {
-    const adminAuth = localStorage.getItem("admin_auth");
-    if (adminAuth === "true") {
-      setIsAdmin(true);
-    } else {
-      router.push("/admin"); // redirect if not admin
-    }
-  }, []);
+    let active = true;
+    verifyServerSession().then((session) => {
+      if (!active) return;
+      if (session.authenticated && session.role === "admin") {
+        setIsAdmin(true);
+      } else {
+        router.push("/admin");
+      }
+    });
+    return () => { active = false; };
+  }, [router]);
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0] ?? null;

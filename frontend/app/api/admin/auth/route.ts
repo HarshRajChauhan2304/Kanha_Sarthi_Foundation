@@ -6,6 +6,7 @@ import { getFallbackPath } from '@/lib/db-fallback';
 import { hashPassword, verifyPassword, isPasswordHashed, sanitizeUser } from '@/lib/security';
 import { isAuthLocked, recordFailedAuth, clearFailedAuth, getClientIp } from '@/lib/rate-limiter';
 import { generateAdminToken, verifyAdminAuth } from '@/lib/admin-auth';
+import { attachAuthCookies } from '@/lib/rbac';
 import { sanitizeString } from '@/lib/sanitize';
 import { logAuditEvent } from '@/lib/audit-logger';
 
@@ -136,30 +137,13 @@ export async function POST(request: Request) {
 
       const response = NextResponse.json({ 
         success: true, 
-        token: adminToken,
         username: admin.username,
         email: admin.email,
         phone: admin.phone || "",
         mfa_verified: true
       });
 
-      response.cookies.set('admin_token', adminToken, {
-        httpOnly: true,
-        sameSite: 'strict',
-        secure: process.env.NODE_ENV === 'production',
-        maxAge: 86400,
-        path: '/'
-      });
-
-      response.cookies.set('auth_token', adminToken, {
-        httpOnly: true,
-        sameSite: 'strict',
-        secure: process.env.NODE_ENV === 'production',
-        maxAge: 86400,
-        path: '/'
-      });
-
-      return response;
+      return attachAuthCookies(response, adminToken, 'admin');
     }
 
     if (action === "signup") {
@@ -295,13 +279,7 @@ export async function POST(request: Request) {
         return NextResponse.json({ success: false, error: "Please enter your email." }, { status: 400 });
       }
 
-      const cleanResetEmail = sanitizeString(email, 100).toLowerCase();
-      const exists = localUsers.some((u: any) => u.email?.toLowerCase() === cleanResetEmail);
-      if (!exists) {
-        return NextResponse.json({ success: false, error: "No admin user found with this email." }, { status: 404 });
-      }
-
-      return NextResponse.json({ success: true, message: "Admin recovery link sent successfully." });
+      return NextResponse.json({ success: true, message: "If an admin account exists with this email, recovery instructions have been dispatched." });
     }
 
     return NextResponse.json({ success: false, error: "Invalid auth action requested." }, { status: 400 });

@@ -3,7 +3,7 @@
 import { useState, useEffect } from 'react';
 import { useRouter, usePathname } from "next/navigation";
 import { useCart } from "@/context/CartContext";
-import { isSessionExpired, clearAllSessions } from "@/lib/session";
+import { isSessionExpired, clearAllSessions, verifyServerSession } from "@/lib/session";
 import navbarJSON from '@/data/navbar.json';
 
 const navItems = [
@@ -119,19 +119,14 @@ export default function Navbar() {
         const sessionObj = JSON.parse(volunteerSession || "{}");
         setProfilePhoto(sessionObj.profile_photo || sessionObj.profilePhoto || "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150&auto=format&fit=crop&q=80");
         
-        // Dynamically sync updated volunteer details from database
-        fetch('/api/volunteer')
-          .then(res => res.json())
-          .then(data => {
-            if (Array.isArray(data)) {
-              const matchedVol = data.find((v: any) => v.id === sessionObj.id);
-              if (matchedVol && matchedVol.profile_photo) {
-                setProfilePhoto(matchedVol.profile_photo);
-                localStorage.setItem("volunteer_session", JSON.stringify(matchedVol));
-              }
+        // Dynamically sync updated volunteer avatar via verified /api/auth/me (never stores PII in localStorage)
+        verifyServerSession()
+          .then((session) => {
+            if (session.authenticated && session.role === "volunteer" && session.user?.profile_photo) {
+              setProfilePhoto(session.user.profile_photo);
             }
           })
-          .catch(err => console.warn("Navbar background volunteer sync error:", err));
+          .catch(() => {});
       } catch (e) {
         setProfilePhoto("https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150&auto=format&fit=crop&q=80");
       }

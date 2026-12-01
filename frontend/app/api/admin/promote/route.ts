@@ -3,6 +3,8 @@ import { supabase, supabaseAdmin } from '@/lib/supabase';
 import fs from 'fs';
 import path from 'path';
 import { getFallbackPath, getResilientData, saveResilientFallback, syncVolunteerToHighlights } from '@/lib/db-fallback';
+import crypto from 'crypto';
+import { hashPassword } from '@/lib/security';
 import { verifyAdminAuth } from '@/lib/admin-auth';
 import { logAuditEvent } from '@/lib/audit-logger';
 import { getClientIp } from '@/lib/rate-limiter';
@@ -42,10 +44,13 @@ export async function POST(request: Request) {
     // ==========================================
     let existingUser: any = null;
 
+    // Generate a random cryptographically secure password hash when none exists
+    const randomFallbackHash = () => hashPassword(crypto.randomBytes(24).toString('hex'));
+
     // A. Check admin_users
     try {
       const { data } = await supabaseAdmin.from('admin_users').select('*').eq('email', cleanEmail).single();
-      if (data) existingUser = { name: data.username, phone: data.phone || "", password: data.password || "admin123", currentRole: "admin" };
+      if (data) existingUser = { name: data.username, phone: data.phone || "", password: data.password || randomFallbackHash(), currentRole: "admin" };
     } catch (e) {}
 
     // B. Check volunteer_applications
@@ -62,7 +67,7 @@ export async function POST(request: Request) {
               deserialized.gender = parsed.gender || "";
             }
           } catch (e) {}
-          existingUser = { name: deserialized.name, phone: deserialized.phone || "", password: deserialized.password || "volunteer123", currentRole: "volunteer" };
+          existingUser = { name: deserialized.name, phone: deserialized.phone || "", password: deserialized.password || randomFallbackHash(), currentRole: "volunteer" };
         }
       } catch (e) {}
     }
@@ -71,7 +76,7 @@ export async function POST(request: Request) {
     if (!existingUser) {
       try {
         const { data } = await supabase.from('users').select('*').eq('email', cleanEmail).single();
-        if (data) existingUser = { name: data.username || data.name, phone: data.phone || "", password: data.password || "user123", currentRole: "user" };
+        if (data) existingUser = { name: data.username || data.name, phone: data.phone || "", password: data.password || randomFallbackHash(), currentRole: "user" };
       } catch (e) {}
     }
 
@@ -80,7 +85,7 @@ export async function POST(request: Request) {
       const admins = await readLocalJSON('admin_users.json');
       const foundAdmin = admins.find(a => a.email?.trim().toLowerCase() === cleanEmail);
       if (foundAdmin) {
-        existingUser = { name: foundAdmin.username, phone: foundAdmin.phone || "", password: foundAdmin.password || "admin123", currentRole: "admin" };
+        existingUser = { name: foundAdmin.username, phone: foundAdmin.phone || "", password: foundAdmin.password || randomFallbackHash(), currentRole: "admin" };
       }
     }
 
@@ -88,7 +93,7 @@ export async function POST(request: Request) {
       const volunteers = await readLocalJSON('volunteer_applications.json');
       const foundVol = volunteers.find(v => v.email?.trim().toLowerCase() === cleanEmail);
       if (foundVol) {
-        existingUser = { name: foundVol.name, phone: foundVol.phone || "", password: foundVol.password || "volunteer123", currentRole: "volunteer" };
+        existingUser = { name: foundVol.name, phone: foundVol.phone || "", password: foundVol.password || randomFallbackHash(), currentRole: "volunteer" };
       }
     }
 
@@ -96,16 +101,16 @@ export async function POST(request: Request) {
       const users = await readLocalJSON('users.json');
       const foundUser = users.find(u => u.email?.trim().toLowerCase() === cleanEmail);
       if (foundUser) {
-        existingUser = { name: foundUser.username || foundUser.name, phone: foundUser.phone || "", password: foundUser.password || "user123", currentRole: "user" };
+        existingUser = { name: foundUser.username || foundUser.name, phone: foundUser.phone || "", password: foundUser.password || randomFallbackHash(), currentRole: "user" };
       }
     }
 
-    // If still not found anywhere, create default credentials
+    // If still not found anywhere, create random cryptographic credentials
     if (!existingUser) {
       existingUser = {
         name: email.split('@')[0],
         phone: "",
-        password: "kanha123",
+        password: randomFallbackHash(),
         currentRole: "unknown"
       };
     }

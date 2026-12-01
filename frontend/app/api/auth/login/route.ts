@@ -7,7 +7,7 @@ import { verifyPassword, hashPassword, isPasswordHashed } from '@/lib/security';
 import { isAuthLocked, recordFailedAuth, clearFailedAuth, getClientIp } from '@/lib/rate-limiter';
 import { generateAdminToken } from '@/lib/admin-auth';
 import { sanitizeString } from '@/lib/sanitize';
-import { generateAuthToken } from '@/lib/rbac';
+import { generateAuthToken, attachAuthCookies } from '@/lib/rbac';
 import { logAuditEvent } from '@/lib/audit-logger';
 
 // Helper to read local JSON files
@@ -91,27 +91,27 @@ export async function POST(request: Request) {
         }
 
         const adminToken = generateAdminToken(admin.username, admin.email);
+        logAuditEvent({
+          eventType: 'AUTH_LOGIN_SUCCESS',
+          severity: 'info',
+          actorEmail: admin.email,
+          actorRole: 'admin',
+          ipAddress: clientIp,
+          action: 'Administrator authenticated successfully via unified login',
+          status: 'SUCCESS'
+        });
         const response = NextResponse.json({
           success: true,
           role: "admin",
-          token: adminToken,
           user: {
             username: admin.username,
             email: admin.email,
             phone: admin.phone || "",
-            role: admin.role || "Admin"
+            role: "admin"
           }
         });
 
-        response.cookies.set('admin_token', adminToken, {
-          httpOnly: true,
-          sameSite: 'strict',
-          secure: process.env.NODE_ENV === 'production',
-          maxAge: 86400,
-          path: '/'
-        });
-
-        return response;
+        return attachAuthCookies(response, adminToken, 'admin');
       } else {
         recordFailedAuth(`auth_fail:${clientIp}:${cleanIdentifier}`);
         return NextResponse.json({ success: false, error: "Invalid credentials provided." }, { status: 401 });
@@ -210,7 +210,6 @@ export async function POST(request: Request) {
       const response = NextResponse.json({
         success: true,
         role: "volunteer",
-        token: volToken,
         user: {
           id: volunteer.id,
           name: volunteer.name,
@@ -223,15 +222,7 @@ export async function POST(request: Request) {
         }
       });
 
-      response.cookies.set('auth_token', volToken, {
-        httpOnly: true,
-        sameSite: 'strict',
-        secure: process.env.NODE_ENV === 'production',
-        maxAge: 86400,
-        path: '/'
-      });
-
-      return response;
+      return attachAuthCookies(response, volToken, 'volunteer');
     }
 
     // ==========================================
@@ -306,7 +297,6 @@ export async function POST(request: Request) {
         const response = NextResponse.json({
           success: true,
           role: "user",
-          token: userToken,
           user: {
             id: user.id,
             username: user.username,
@@ -319,15 +309,7 @@ export async function POST(request: Request) {
           }
         });
 
-        response.cookies.set('auth_token', userToken, {
-          httpOnly: true,
-          sameSite: 'strict',
-          secure: process.env.NODE_ENV === 'production',
-          maxAge: 86400,
-          path: '/'
-        });
-
-        return response;
+        return attachAuthCookies(response, userToken, 'user');
       } else {
         recordFailedAuth(`auth_fail:${clientIp}:${cleanIdentifier}`);
         return NextResponse.json({ success: false, error: "Invalid credentials provided." }, { status: 401 });

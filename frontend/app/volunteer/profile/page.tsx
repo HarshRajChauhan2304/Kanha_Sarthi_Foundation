@@ -2,7 +2,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { motion, AnimatePresence } from 'framer-motion';
-import { isSessionExpired, clearAllSessions } from "@/lib/session";
+import { isSessionExpired, clearAllSessions, createSession, verifyServerSession } from "@/lib/session";
 import { compressImage } from '@/lib/compress-image';
 import BirthdayWishModal from "@/components/BirthdayWishModal";
 
@@ -248,38 +248,28 @@ export default function VolunteerProfilePage() {
     }
   };
 
-  // Check login session on mount
+  // Verify login session strictly via server HttpOnly cookie on mount
   useEffect(() => {
     if (isSessionExpired()) {
+      clearAllSessions();
       window.location.href = "/signin?expired=1";
       return;
     }
-    const savedSession = localStorage.getItem("volunteer_session");
-    if (savedSession) {
-      try {
-        const parsed = JSON.parse(savedSession);
-        setVolunteer(parsed);
+    let active = true;
+    verifyServerSession().then((session) => {
+      if (!active) return;
+      if (session.authenticated && session.role === "volunteer" && session.user) {
+        const vol = session.user;
+        setVolunteer(vol);
         setIsLoggedIn(true);
-        fetchTasks(parsed.id, parsed.email);
-        fetchVolunteerDonations(parsed.email, parsed.phone, parsed.name);
-
-        // Fetch fresh details from server to keep database updates synced
-        fetch('/api/volunteer')
-          .then(res => res.json())
-          .then(data => {
-            if (Array.isArray(data)) {
-              const matchedVol = data.find((v: any) => v.id === parsed.id);
-              if (matchedVol) {
-                setVolunteer(matchedVol);
-                localStorage.setItem("volunteer_session", JSON.stringify(matchedVol));
-              }
-            }
-          })
-          .catch(err => console.warn("Failed to fetch fresh volunteer details:", err));
-      } catch (e) {
-        localStorage.removeItem("volunteer_session");
+        fetchTasks(vol.id, vol.email);
+        fetchVolunteerDonations(vol.email, vol.phone, vol.name);
+      } else {
+        setIsLoggedIn(false);
+        setVolunteer(null);
       }
-    }
+    });
+    return () => { active = false; };
   }, []);
 
   // Check DOB for Birthday Popup Modal
@@ -362,11 +352,12 @@ export default function VolunteerProfilePage() {
       const res = await fetch('/api/volunteer/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
         body: JSON.stringify({ email: emailInput, phone: phoneInput, password: passwordInput })
       });
       const data = await res.json();
       if (data.success) {
-        localStorage.setItem("volunteer_session", JSON.stringify(data.volunteer));
+        createSession("volunteer", data.volunteer);
         window.dispatchEvent(new Event("user_avatar_update"));
         setVolunteer(data.volunteer);
         setIsLoggedIn(true);
@@ -438,7 +429,7 @@ export default function VolunteerProfilePage() {
       const data = await res.json();
       if (data.success) {
         const updatedVol = data.application;
-        localStorage.setItem("volunteer_session", JSON.stringify(updatedVol));
+        createSession("volunteer", updatedVol);
         window.dispatchEvent(new Event("user_avatar_update"));
         setVolunteer(updatedVol);
         setEditSuccessMsg("Profile updated successfully!");

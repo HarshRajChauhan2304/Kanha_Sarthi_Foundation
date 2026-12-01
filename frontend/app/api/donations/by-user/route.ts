@@ -23,17 +23,17 @@ export async function GET(request: Request) {
     const phoneParam = (searchParams.get('phone') || '').trim().replace(/[^0-9]/g, '');
     const nameParam = (searchParams.get('name') || '').trim().toLowerCase();
 
-    // IDOR Prevention: If caller is not Admin, they can only view donations for their own verified email
+    // IDOR Prevention: If caller is not Admin, they can ONLY query by their own verified email
     if (auth.user?.role !== 'admin') {
-      const requesterEmail = auth.user?.email.toLowerCase().trim();
-      if (emailParam && requesterEmail !== emailParam) {
+      const requesterEmail = (auth.user?.email || '').toLowerCase().trim();
+      if ((emailParam && requesterEmail !== emailParam) || (!emailParam && (phoneParam || nameParam))) {
         logAuditEvent({
           eventType: 'UNAUTHORIZED_ACCESS_ATTEMPT',
           severity: 'warning',
           actorEmail: requesterEmail,
           actorRole: auth.user?.role,
           ipAddress: getClientIp(request),
-          action: `Attempted to query donations of another donor: ${emailParam}`,
+          action: `Blocked IDOR attempt to query donations by email/phone/name: ${emailParam || phoneParam || nameParam}`,
           status: 'BLOCKED'
         });
         return NextResponse.json(

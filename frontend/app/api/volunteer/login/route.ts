@@ -5,7 +5,7 @@ import { getFallbackPath } from '@/lib/db-fallback';
 import { verifyPassword, hashPassword, isPasswordHashed, sanitizeUser } from '@/lib/security';
 import { isAuthLocked, recordFailedAuth, clearFailedAuth, getClientIp } from '@/lib/rate-limiter';
 import { sanitizeString } from '@/lib/sanitize';
-import { generateAuthToken } from '@/lib/rbac';
+import { generateAuthToken, attachAuthCookies } from '@/lib/rbac';
 import { logAuditEvent } from '@/lib/audit-logger';
 
 export async function POST(request: Request) {
@@ -149,19 +149,10 @@ export async function POST(request: Request) {
 
     const response = NextResponse.json({ 
       success: true, 
-      token: volToken,
       volunteer: sanitizeUser(match) 
     });
 
-    response.cookies.set('auth_token', volToken, {
-      httpOnly: true,
-      sameSite: 'strict',
-      secure: process.env.NODE_ENV === 'production',
-      maxAge: 86400,
-      path: '/'
-    });
-
-    return response;
+    return attachAuthCookies(response, volToken, 'volunteer');
   } catch (err: any) {
     return NextResponse.json({ success: false, error: err.message }, { status: 500 });
   }

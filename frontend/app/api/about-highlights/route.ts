@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { supabase } from '@/lib/supabase';
 import { getResilientData, resilientDelete, resilientPost, resilientPut, saveResilientFallback } from '@/lib/db-fallback';
+import { requireAuth } from '@/lib/rbac';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -120,8 +121,12 @@ export async function GET() {
   });
 }
 
-// POST new highlight record
+// POST new highlight record (Admin Only)
 export async function POST(request: Request) {
+  const auth = await requireAuth(request, ['admin']);
+  if (!auth.authorized) {
+    return NextResponse.json({ success: false, error: auth.error || 'Unauthorized' }, { status: auth.status });
+  }
   try {
     const body = await request.json();
     const { type, name, role, image, quote } = body;
@@ -142,8 +147,12 @@ export async function POST(request: Request) {
   }
 }
 
-// PUT (Edit) existing highlight record or reorder items
+// PUT (Edit) existing highlight record or reorder items (Admin Only)
 export async function PUT(request: Request) {
+  const auth = await requireAuth(request, ['admin']);
+  if (!auth.authorized) {
+    return NextResponse.json({ success: false, error: auth.error || 'Unauthorized' }, { status: auth.status });
+  }
   try {
     const body = await request.json();
     const { type, id, name, role, image, quote, action, items } = body;
@@ -184,8 +193,12 @@ export async function PUT(request: Request) {
   }
 }
 
-// DELETE highlight record
+// DELETE highlight record (Admin Only)
 export async function DELETE(request: Request) {
+  const auth = await requireAuth(request, ['admin']);
+  if (!auth.authorized) {
+    return NextResponse.json({ success: false, error: auth.error || 'Unauthorized' }, { status: auth.status });
+  }
   try {
     const { searchParams } = new URL(request.url);
     const type = searchParams.get('type');

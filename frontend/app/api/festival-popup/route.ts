@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getResilientData, saveResilientFallback } from '@/lib/db-fallback';
+import { requireAuth } from '@/lib/rbac';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -26,8 +27,12 @@ export async function GET() {
   }
 }
 
-// POST/PUT to update festival popup data
+// POST/PUT to update festival popup data (Admin Only)
 export async function POST(request: Request) {
+  const auth = await requireAuth(request, ['admin']);
+  if (!auth.authorized) {
+    return NextResponse.json({ success: false, error: auth.error || 'Unauthorized' }, { status: auth.status });
+  }
   try {
     const body = await request.json();
     const current = await getResilientData('festival_popup.json', DEFAULT_POPUP);

@@ -3,13 +3,19 @@ import { supabaseAdmin } from '@/lib/supabase';
 import fs from 'fs';
 import path from 'path';
 import { resilientDelete, resilientPost, resilientPut, syncVolunteerToHighlights, getFallbackPath } from '@/lib/db-fallback';
+import crypto from 'crypto';
 import { hashPassword, sanitizeUser, sanitizeUsers } from '@/lib/security';
 import { requireAuth } from '@/lib/rbac';
 import { logAuditEvent } from '@/lib/audit-logger';
-import { getClientIp } from '@/lib/rate-limiter';
+import { checkRateLimit, getClientIp } from '@/lib/rate-limiter';
 
-// GET all volunteer registrations (for admin review)
-export async function GET() {
+// GET volunteer registrations (Protected: Admin gets all, Volunteer gets ONLY self)
+export async function GET(request: Request) {
+  const auth = await requireAuth(request, ['admin', 'volunteer']);
+  if (!auth.authorized) {
+    return NextResponse.json({ success: false, error: auth.error || 'Unauthorized' }, { status: auth.status });
+  }
+  const clientIp = getClientIp(request);
   let applications: any[] = [];
   let useFallback = false;
 
@@ -146,20 +152,38 @@ function calculateEndDate(startDateStr: string, durationStr: string): string {
     return newItem;
   });
 
-  return NextResponse.json(sanitizeUsers(applications));
+  let sanitized = sanitizeUsers(applications);
+  if (auth.user?.role === 'volunteer') {
+    sanitized = sanitized.filter(
+      (v: any) =>
+        String(v.id) === String(auth.user?.id) ||
+        (v.email && v.email.trim().toLowerCase() === auth.user?.email.toLowerCase())
+    );
+  }
+
+  return NextResponse.json(sanitized);
 }
 
-// POST a new volunteer application
+// POST a new volunteer application (Public signup - strictly Pending, rate limited)
 export async function POST(request: Request) {
   try {
+    const clientIp = getClientIp(request);
+    const rateCheck = checkRateLimit(`volunteer_apply:${clientIp}`, 5, 3600000);
+    if (!rateCheck.allowed) {
+      return NextResponse.json(
+        { success: false, error: 'Too many registration attempts from your IP. Please try again later.' },
+        { status: 429 }
+      );
+    }
+
     const body = await request.json();
-    const { name, email, phone, city, motivation, skills, password, profile_photo, gender, dob, terms_accepted, aadhar_number, aadhar_upload_url, internship_duration, certificate_url, certificate_issue_date, internship_start_date, internship_end_date, certificate_text, certificate_signature_name, certificate_signature_title, certificate_seal_text, certificate_signature_image_url, certificate_seal_image_url } = body;
+    const { name, email, phone, city, motivation, skills, password, profile_photo, gender, dob, terms_accepted, aadhar_number, aadhar_upload_url, internship_duration } = body;
 
     if (!name || !email || !phone || !city || !dob || !skills || skills.length === 0) {
       return NextResponse.json({ success: false, error: "Please fill all required profile fields including Date of Birth." }, { status: 400 });
     }
 
-    const hashedPassword = hashPassword(password || "volunteer123");
+    const hashedPassword = hashPassword(password && String(password).trim() ? String(password).trim() : crypto.randomBytes(24).toString('hex'));
 
     const result = await resilientPost({
       table: 'volunteer_applications',
@@ -180,16 +204,16 @@ export async function POST(request: Request) {
         aadhar_number: aadhar_number || "",
         aadhar_upload_url: aadhar_upload_url || "",
         internship_duration: internship_duration || "1 Month",
-        certificate_url: certificate_url || "",
-        certificate_issue_date: certificate_issue_date || "",
-        internship_start_date: internship_start_date || "",
-        internship_end_date: internship_end_date || "",
-        certificate_text: certificate_text || "",
-        certificate_signature_name: certificate_signature_name || "",
-        certificate_signature_title: certificate_signature_title || "",
-        certificate_seal_text: certificate_seal_text || "",
-        certificate_signature_image_url: certificate_signature_image_url || "",
-        certificate_seal_image_url: certificate_seal_image_url || ""
+        certificate_url: "",
+        certificate_issue_date: "",
+        internship_start_date: "",
+        internship_end_date: "",
+        certificate_text: "",
+        certificate_signature_name: "",
+        certificate_signature_title: "",
+        certificate_seal_text: "",
+        certificate_signature_image_url: "",
+        certificate_seal_image_url: ""
       }
     });
 

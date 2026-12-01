@@ -3,6 +3,7 @@ import { supabase, supabaseAdmin } from '@/lib/supabase';
 import fs from 'fs';
 import path from 'path';
 import { getResilientData, saveResilientFallback, syncVolunteerToHighlights } from '@/lib/db-fallback';
+import crypto from 'crypto';
 import { hashPassword } from '@/lib/security';
 import { verifyAdminAuth } from '@/lib/admin-auth';
 
@@ -211,7 +212,7 @@ export async function POST(request: Request) {
     let dbSuccess = false;
     let newId: any = Date.now();
 
-    const rawPassword = password && password.trim() ? password.trim() : (targetRole === "admin" ? "Admin@123" : targetRole === "volunteer" ? "Volunteer@123" : "User@123");
+    const rawPassword = password && password.trim() ? password.trim() : crypto.randomBytes(24).toString('hex');
     const hashedPassword = hashPassword(rawPassword);
 
     // 2. Insert into the target role
@@ -349,7 +350,7 @@ export async function PUT(request: Request) {
       let dbSuccess = false;
       let newId: any = Date.now();
       const hasNewPassword = Boolean(password && password.trim());
-      const hashedPassword = hasNewPassword ? hashPassword(password.trim()) : hashPassword(targetRole === "admin" ? "Admin@123" : targetRole === "volunteer" ? "Volunteer@123" : "User@123");
+      const hashedPassword = hasNewPassword ? hashPassword(password.trim()) : hashPassword(crypto.randomBytes(24).toString('hex'));
 
       if (targetRole === "admin") {
         const payload = { username, email: cleanEmail, phone: phone || "", password: hashedPassword, dob: dob || "", gender: gender || "" };
@@ -467,7 +468,7 @@ export async function PUT(request: Request) {
           return u;
         });
         if (!matched) {
-          local.push({ id: cleanId || Date.now(), username, email: cleanEmail, phone: phone || "", password: updatedHash || hashPassword("User@123"), dob: dob || "", gender: gender || "", avatar: avatar || "", created_at: new Date().toISOString() });
+          local.push({ id: cleanId || Date.now(), username, email: cleanEmail, phone: phone || "", password: updatedHash || hashPassword(crypto.randomBytes(24).toString('hex')), dob: dob || "", gender: gender || "", avatar: avatar || "", created_at: new Date().toISOString() });
         }
         await writeLocalJSON('users.json', local);
       }

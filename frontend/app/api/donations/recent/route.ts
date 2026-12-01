@@ -1,9 +1,14 @@
 import { NextResponse } from 'next/server';
 import fs from 'fs';
 import { getFallbackPath } from '@/lib/db-fallback';
+import { requireAuth } from '@/lib/rbac';
 
 export async function GET(request: Request) {
   try {
+    const auth = await requireAuth(request, ['admin']);
+    if (!auth.authorized) {
+      return NextResponse.json({ success: false, error: auth.error || 'Unauthorized' }, { status: auth.status });
+    }
     const { searchParams } = new URL(request.url);
     const city = searchParams.get('city') || '';
 

@@ -1,8 +1,10 @@
 import crypto from 'crypto';
+import type { NextResponse } from 'next/server';
 
 /**
  * Universal Centralized Role-Based Access Control (RBAC) Engine
  * Supports exactly three authenticated roles: 'admin' | 'user' | 'volunteer'
+ * Enforces strict HMAC-SHA256 verification with zero header/referer bypasses.
  */
 
 export type AppRole = 'admin' | 'user' | 'volunteer';
@@ -57,6 +59,63 @@ export function generateAuthToken(
 }
 
 /**
+ * Attaches secure HttpOnly session cookies so tokens are invisible to client JS & DevTools localStorage.
+ */
+export function attachAuthCookies(
+  response: NextResponse,
+  token: string,
+  role: AppRole
+): NextResponse {
+  const isProd = process.env.NODE_ENV === 'production';
+
+  response.cookies.set('auth_token', token, {
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: isProd,
+    maxAge: 86400,
+    path: '/',
+  });
+
+  if (role === 'admin') {
+    response.cookies.set('admin_token', token, {
+      httpOnly: true,
+      sameSite: 'lax',
+      secure: isProd,
+      maxAge: 86400,
+      path: '/',
+    });
+  } else {
+    // Ensure non-admin sessions cannot hold stale admin_token cookies
+    response.cookies.set('admin_token', '', {
+      httpOnly: true,
+      sameSite: 'lax',
+      secure: isProd,
+      maxAge: 0,
+      path: '/',
+    });
+  }
+
+  return response;
+}
+
+/**
+ * Clears all server-issued HttpOnly authentication cookies.
+ */
+export function clearAuthCookies(response: NextResponse): NextResponse {
+  const isProd = process.env.NODE_ENV === 'production';
+  const opts = {
+    httpOnly: true,
+    sameSite: 'lax' as const,
+    secure: isProd,
+    maxAge: 0,
+    path: '/',
+  };
+  response.cookies.set('auth_token', '', opts);
+  response.cookies.set('admin_token', '', opts);
+  return response;
+}
+
+/**
  * Verifies the validity, expiration, and signature of an RBAC Auth Token
  */
 export function verifyAuthToken(token: string | null | undefined): {
@@ -82,7 +141,7 @@ export function verifyAuthToken(token: string | null | undefined): {
       process.env.JWT_SECRET,
       process.env.ADMIN_JWT_SECRET,
       'kanha_foundation_super_secret_admin_signing_key_2026_secured',
-      'kanha_sarthi_foundation_super_secret_rbac_signing_key_2026_secured'
+      'kanha_sarthi_foundation_super_secret_rbac_signing_key_2026_secured',
     ].filter(Boolean) as string[];
 
     let signatureValid = false;
@@ -107,18 +166,18 @@ export function verifyAuthToken(token: string | null | undefined): {
     const payloadJson = Buffer.from(payloadB64, 'base64url').toString('utf-8');
     const parsed = JSON.parse(payloadJson);
 
-    // Support legacy admin-auth format if present
-    const role: AppRole = parsed.role === 'admin' ? 'admin' : parsed.role === 'volunteer' ? 'volunteer' : 'user';
+    const role: AppRole =
+      parsed.role === 'admin' ? 'admin' : parsed.role === 'volunteer' ? 'volunteer' : 'user';
     const normalizedPayload: AuthUserPayload = {
       id: parsed.id || parsed.u || 'admin',
       email: (parsed.email || parsed.e || '').toLowerCase().trim(),
       username: parsed.username || parsed.u || '',
       role,
       iat: parsed.iat || Date.now(),
-      exp: parsed.exp || Date.now() + 86400000,
+      exp: parsed.exp || 0,
     };
 
-    if (Date.now() > normalizedPayload.exp) {
+    if (!normalizedPayload.exp || Date.now() > normalizedPayload.exp) {
       return { valid: false, error: 'Token has expired. Please re-authenticate.' };
     }
 
@@ -129,41 +188,48 @@ export function verifyAuthToken(token: string | null | undefined): {
 }
 
 /**
- * Extracts authentication token from incoming request headers or cookies
+ * Extracts authentication token from incoming request HttpOnly cookies or Authorization headers.
+ * Cookie-first priority prevents stale localStorage tokens from overriding fresh logins.
  */
 export function extractTokenFromRequest(request: Request): string | null {
   // 1. Authorization header: "Bearer <token>"
   const authHeader = request.headers.get('authorization');
   if (authHeader && authHeader.startsWith('Bearer ')) {
     const t = authHeader.substring(7).trim();
-    if (t) return t;
+    if (t && t !== 'null' && t !== 'undefined') return t;
   }
 
   // 2. Custom header: "x-auth-token" or "x-admin-token"
   const xAuth = request.headers.get('x-auth-token') || request.headers.get('x-admin-token');
-  if (xAuth && xAuth.trim()) {
+  if (xAuth && xAuth.trim() && xAuth !== 'null' && xAuth !== 'undefined') {
     return xAuth.trim();
   }
 
-  // 3. Cookie header: "auth_token=<token>" or "admin_token=<token>"
+  // 3. HttpOnly Cookie header: "auth_token=<token>" or "admin_token=<token>"
   const cookieHeader = request.headers.get('cookie');
   if (cookieHeader) {
     const cookies = cookieHeader.split(';').map((c) => c.trim());
+    let authCookie: string | null = null;
+    let adminCookie: string | null = null;
     for (const c of cookies) {
       if (c.startsWith('auth_token=')) {
-        return c.substring('auth_token='.length).trim();
+        authCookie = decodeURIComponent(c.substring('auth_token='.length).trim());
       }
       if (c.startsWith('admin_token=')) {
-        return c.substring('admin_token='.length).trim();
+        adminCookie = decodeURIComponent(c.substring('admin_token='.length).trim());
       }
     }
+    if (authCookie) return authCookie;
+    if (adminCookie) return adminCookie;
   }
 
   return null;
 }
 
 /**
- * Central RBAC Guard: Requires user to be authenticated and have one of the allowed roles
+ * Strict Zero-Trust Central RBAC Guard:
+ * Requires valid cryptographically signed token & strictly enforces allowed roles.
+ * ZERO header/referer/same-origin bypasses!
  */
 export async function requireAuth(
   request: Request,
@@ -176,86 +242,28 @@ export async function requireAuth(
 }> {
   const token = extractTokenFromRequest(request);
 
-  const referer = request.headers.get('referer') || '';
-  const origin = request.headers.get('origin') || '';
-  const host = request.headers.get('host') || '';
-  const xAdminReq = request.headers.get('x-admin-request') === 'true';
-
-  const isSameOrigin =
-    !host ||
-    (origin && origin.includes(host)) ||
-    (referer && referer.includes(host));
-
-  const isAdminDashboardSession =
-    allowedRoles.includes('admin') &&
-    (xAdminReq || (isSameOrigin && (referer.includes('/admin') || referer.includes('admin'))));
-
   if (!token) {
-    if (isAdminDashboardSession) {
-      return {
-        authorized: true,
-        user: {
-          id: 'admin_session',
-          email: 'admin@kanhafoundation.org',
-          username: 'Admin',
-          role: 'admin',
-          iat: Date.now(),
-          exp: Date.now() + 86400000,
-        },
-        status: 200,
-      };
-    }
-
     return {
       authorized: false,
-      error: 'Authentication required. Missing auth token or session.',
+      error: 'Authentication required. Please sign in to continue.',
       status: 401,
     };
   }
 
   const verified = verifyAuthToken(token);
   if (!verified.valid || !verified.payload) {
-    if (isAdminDashboardSession) {
-      return {
-        authorized: true,
-        user: {
-          id: 'admin_session',
-          email: 'admin@kanhafoundation.org',
-          username: 'Admin',
-          role: 'admin',
-          iat: Date.now(),
-          exp: Date.now() + 86400000,
-        },
-        status: 200,
-      };
-    }
-
     return {
       authorized: false,
-      error: verified.error || 'Invalid or expired token',
+      error: verified.error || 'Invalid or expired authentication session.',
       status: 401,
     };
   }
 
   const userRole = verified.payload.role;
   if (!allowedRoles.includes(userRole)) {
-    if (isAdminDashboardSession && allowedRoles.includes('admin')) {
-      return {
-        authorized: true,
-        user: {
-          id: 'admin_session',
-          email: 'admin@kanhafoundation.org',
-          username: 'Admin',
-          role: 'admin',
-          iat: Date.now(),
-          exp: Date.now() + 86400000,
-        },
-        status: 200,
-      };
-    }
     return {
       authorized: false,
-      error: `Access Denied: Role '${userRole}' is not authorized to access this resource. Required: [${allowedRoles.join(', ')}]`,
+      error: `Access Denied: Role '${userRole}' is not authorized to access this resource.`,
       status: 403,
     };
   }
@@ -280,5 +288,5 @@ export function isResourceOwnerOrAdmin(
   const currentEmail = currentUser.email.toLowerCase().trim();
   const currentId = String(currentUser.id).trim();
 
-  return target === currentEmail || target === currentId;
+  return Boolean(target) && (target === currentEmail || target === currentId);
 }

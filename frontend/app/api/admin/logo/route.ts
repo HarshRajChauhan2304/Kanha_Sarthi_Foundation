@@ -3,11 +3,16 @@ import fs from "fs";
 import path from "path";
 import { supabaseAdmin } from "@/lib/supabase";
 import { getConfig, saveConfig } from "@/lib/config-storage";
+import { requireAuth } from "@/lib/rbac";
 import navbarFallback from "@/data/navbar.json";
 import footerFallback from "@/data/footer.json";
 
 export async function POST(request: Request) {
   try {
+    const auth = await requireAuth(request, ["admin"]);
+    if (!auth.authorized) {
+      return NextResponse.json({ success: false, message: auth.error || "Unauthorized" }, { status: auth.status });
+    }
     const formData = await request.formData();
     const file = formData.get("logo") as File | null;
     if (!file) {

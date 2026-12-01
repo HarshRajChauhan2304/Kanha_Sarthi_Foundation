@@ -1,12 +1,17 @@
 import { NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabase';
 import { getFallbackPath, resilientPut, resilientPost } from '@/lib/db-fallback';
+import { requireAuth } from '@/lib/rbac';
 import fs from 'fs';
 
 export const dynamic = 'force-dynamic';
 
 export async function POST(request: Request) {
   try {
+    const auth = await requireAuth(request, ['admin']);
+    if (!auth.authorized) {
+      return NextResponse.json({ success: false, error: auth.error || 'Unauthorized' }, { status: auth.status });
+    }
     const body = await request.json();
     const { 
       donation_id, 

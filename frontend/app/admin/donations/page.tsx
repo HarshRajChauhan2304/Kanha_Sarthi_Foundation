@@ -1,8 +1,10 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
 import causesDataFallback from "@/data/causes.json";
+import { verifyServerSession } from "@/lib/session";
 
 interface Donation {
   id: number;
@@ -46,6 +48,7 @@ interface DonationMeta {
 }
 
 export default function AdminDonations() {
+  const router = useRouter();
   const [donations, setDonations] = useState<Donation[]>([]);
   const [approvedVolunteers, setApprovedVolunteers] = useState<any[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
@@ -134,10 +137,19 @@ export default function AdminDonations() {
   };
 
   useEffect(() => {
-    fetchDonations();
-    fetchCauses();
-    fetchVolunteers();
-  }, []);
+    let active = true;
+    verifyServerSession().then((session) => {
+      if (!active) return;
+      if (session.authenticated && session.role === "admin") {
+        fetchDonations();
+        fetchCauses();
+        fetchVolunteers();
+      } else {
+        router.push("/admin");
+      }
+    });
+    return () => { active = false; };
+  }, [router]);
 
   const handleOpenAssignModal = (d: Donation) => {
     setSelectedDonationForAssign(d);
@@ -850,14 +862,12 @@ export default function AdminDonations() {
                           <button
                             onClick={async () => {
                               try {
-                                const token = localStorage.getItem('admin_token') || localStorage.getItem('auth_token');
                                 const res = await fetch('/api/payment/verify-order', {
                                   method: 'POST',
                                   headers: {
                                     'Content-Type': 'application/json',
-                                    'x-admin-request': 'true',
-                                    ...(token ? { Authorization: `Bearer ${token}`, 'x-admin-token': token } : {}),
                                   },
+                                  credentials: 'include',
                                   body: JSON.stringify({ id: d.id, receipt_id: (d as any).receipt_id }),
                                 });
                                 const result = await res.json();

@@ -3,12 +3,16 @@ import { supabase, supabaseAdmin } from '@/lib/supabase';
 import fs from 'fs';
 import path from 'path';
 import { resilientDelete, resilientPost, resilientPut, getFallbackPath } from '@/lib/db-fallback';
+import { requireAuth } from '@/lib/rbac';
 
 
 export const dynamic = 'force-dynamic';
 
-// GET all donations
-export async function GET() {
+// GET donations: Admin gets all records; signed-in user gets own records + anonymized summary; public gets anonymized non-PII summary
+export async function GET(request: Request) {
+  const auth = await requireAuth(request, ['admin', 'user', 'volunteer']);
+  const isAdmin = auth.authorized && auth.user?.role === 'admin';
+  const callerEmail = auth.authorized ? auth.user?.email?.trim().toLowerCase() : '';
   let donations: any[] = [];
   let useFallback = false;
 
@@ -180,15 +184,51 @@ export async function GET() {
     }
   }
 
-  return NextResponse.json(donations, {
+  const responseDonations = isAdmin
+    ? donations
+    : donations.map((d: any) => {
+        const isOwn = Boolean(callerEmail && d.email && String(d.email).trim().toLowerCase() === callerEmail);
+        const safePublic = {
+          id: d.id,
+          name: d.is_anonymous ? 'Anonymous Donor' : (d.printed_name || d.name || 'Kind Supporter'),
+          amount: d.amount,
+          time: d.time,
+          donation_for: d.donation_for || 'General Support',
+          is_anonymous: !!d.is_anonymous,
+          is_dedicated: !!d.is_dedicated,
+          dedicated_to: d.dedicated_to || '',
+          dedication_msg: d.dedication_msg || '',
+          transaction_date: d.transaction_date || '',
+          created_at: d.created_at || ''
+        };
+        if (isOwn) {
+          return {
+            ...safePublic,
+            email: d.email,
+            receipt_id: d.receipt_id || '',
+            payment_method: d.payment_method || '',
+            payment_status: d.payment_status || '',
+            qr_payment: d.qr_payment,
+            photo_url: d.photo_url || '',
+            video_wish: d.video_wish || ''
+          };
+        }
+        return safePublic;
+      });
+
+  return NextResponse.json(responseDonations, {
     headers: {
       'Cache-Control': 'no-store, max-age=0, must-revalidate'
     }
   });
 }
 
-// POST new donation
+// POST new donation (Admin Only - public donations use /api/donate and /api/donate/qr)
 export async function POST(request: Request) {
+  const auth = await requireAuth(request, ['admin']);
+  if (!auth.authorized) {
+    return NextResponse.json({ success: false, error: auth.error || 'Unauthorized' }, { status: auth.status });
+  }
   try {
     const body = await request.json();
     
@@ -232,8 +272,12 @@ export async function POST(request: Request) {
   }
 }
 
-// PUT (Edit) donation
+// PUT (Edit) donation (Admin Only)
 export async function PUT(request: Request) {
+  const auth = await requireAuth(request, ['admin']);
+  if (!auth.authorized) {
+    return NextResponse.json({ success: false, error: auth.error || 'Unauthorized' }, { status: auth.status });
+  }
   try {
     const body = await request.json();
 
@@ -278,8 +322,12 @@ export async function PUT(request: Request) {
   }
 }
 
-// DELETE donation
+// DELETE donation (Admin Only)
 export async function DELETE(request: Request) {
+  const auth = await requireAuth(request, ['admin']);
+  if (!auth.authorized) {
+    return NextResponse.json({ success: false, error: auth.error || 'Unauthorized' }, { status: auth.status });
+  }
   try {
     let idStr = null;
     try {

@@ -48,22 +48,31 @@ const parseTaskMeta = (task: any) => {
   return task;
 };
 
-// GET tasks
+// GET tasks (RBAC scoped: Admin = all; Volunteer = assigned tasks + verified proofs; Public/User = verified anonymized proofs only)
 export async function GET(request: Request) {
   try {
+    const auth = await requireAuth(request, ['admin', 'volunteer', 'user']);
+    const isAdmin = auth.authorized && auth.user?.role === 'admin';
+    const isVolunteer = auth.authorized && auth.user?.role === 'volunteer';
+    const callerEmail = auth.authorized ? auth.user?.email?.trim().toLowerCase() : '';
+    const callerId = auth.authorized ? String(auth.user?.id || '') : '';
+
     const { searchParams } = new URL(request.url);
     const volunteerIdStr = searchParams.get('volunteer_id');
-    const volunteerId = volunteerIdStr ? parseInt(volunteerIdStr, 10) : null;
-    const volunteerEmail = searchParams.get('email') ? searchParams.get('email')!.toLowerCase() : null;
+    const requestedVolId = volunteerIdStr ? parseInt(volunteerIdStr, 10) : null;
+
+    // Volunteers may only query their own tasks
+    const effectiveVolId = isVolunteer && auth.user?.id && !isNaN(Number(auth.user.id))
+      ? Number(auth.user.id)
+      : (isAdmin ? requestedVolId : null);
 
     let tasks: any[] = [];
     let supabaseSucceeded = false;
 
-    // 1. Try Supabase via admin client (Primary Single Source of Truth)
     try {
       let query = supabaseAdmin.from('volunteer_tasks').select('*');
-      if (volunteerId !== null && !isNaN(volunteerId)) {
-        query = query.eq('volunteer_id', volunteerId);
+      if (effectiveVolId !== null && !isNaN(effectiveVolId)) {
+        query = query.eq('volunteer_id', effectiveVolId);
       }
       const { data, error } = await query.order('id', { ascending: false });
 
@@ -77,15 +86,11 @@ export async function GET(request: Request) {
       console.warn("Supabase tasks GET error:", err.message);
     }
 
-    // 2. Fallback to resilient storage ONLY IF Supabase query failed
     if (!supabaseSucceeded) {
       const fallbackList = await getResilientData<any[]>('volunteer_tasks.json', []);
       let filtered: any[] = Array.isArray(fallbackList) ? fallbackList : [];
-      if (volunteerId !== null && !isNaN(volunteerId)) {
-        filtered = filtered.filter((t: any) => 
-          String(t.volunteer_id) === String(volunteerId) || 
-          (volunteerEmail && t.donor_email && t.donor_email.toLowerCase() === volunteerEmail)
-        );
+      if (effectiveVolId !== null && !isNaN(effectiveVolId)) {
+        filtered = filtered.filter((t: any) => String(t.volunteer_id) === String(effectiveVolId));
       }
       tasks = filtered.map(parseTaskMeta);
     }
@@ -93,7 +98,46 @@ export async function GET(request: Request) {
     // Sort descending by id
     tasks.sort((a, b) => (Number(b.id) || 0) - (Number(a.id) || 0));
 
-    return NextResponse.json({ success: true, tasks });
+    let scopedTasks = tasks;
+    if (!isAdmin) {
+      if (isVolunteer) {
+        scopedTasks = tasks
+          .filter((t: any) =>
+            String(t.volunteer_id) === callerId ||
+            (t.status === 'Completed' && t.admin_verified && t.proof_media)
+          )
+          .map((t: any) => {
+            const isAssigned = String(t.volunteer_id) === callerId;
+            if (isAssigned) return t;
+            const { donor_email, donor_phone, assigned_money, ...safeProof } = t;
+            return safeProof;
+          });
+      } else {
+        // Public or standard user: only completed verified proofs, scrubbing other donors' emails/budgets
+        scopedTasks = tasks
+          .filter((t: any) => t.status === 'Completed' && t.admin_verified && t.proof_media)
+          .map((t: any) => {
+            const isOwnDonation = Boolean(callerEmail && t.donor_email && String(t.donor_email).trim().toLowerCase() === callerEmail);
+            return {
+              id: t.id,
+              task_title: t.task_title,
+              task_description: t.task_description,
+              status: t.status,
+              proof_media: t.proof_media,
+              beneficiary_name: t.beneficiary_name,
+              feedback: t.feedback,
+              donor_name: t.donor_name,
+              ...(isOwnDonation ? { donor_email: t.donor_email } : {}),
+              cause: t.cause,
+              quantity: t.quantity,
+              donation_amount: t.donation_amount,
+              admin_verified: t.admin_verified
+            };
+          });
+      }
+    }
+
+    return NextResponse.json({ success: true, tasks: scopedTasks });
   } catch (err: any) {
     return NextResponse.json({ success: false, error: err.message }, { status: 500 });
   }

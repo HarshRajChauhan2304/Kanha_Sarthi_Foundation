@@ -3,8 +3,11 @@ import { supabase, supabaseAdmin } from '@/lib/supabase';
 import fs from 'fs';
 import path from 'path';
 import { getFallbackPath } from '@/lib/db-fallback';
-import { sanitizeUser } from '@/lib/security';
-import { checkRateLimit, getClientIp } from '@/lib/rate-limiter';
+import { sanitizeUser, hashPassword } from '@/lib/security';
+import { checkRateLimit, isAuthLocked, recordFailedAuth, clearFailedAuth, getClientIp } from '@/lib/rate-limiter';
+import { generateAuthToken, attachAuthCookies } from '@/lib/rbac';
+import { logAuditEvent } from '@/lib/audit-logger';
+import crypto from 'crypto';
 
 const getOTPFilePath = () => getFallbackPath('otps.json');
 
@@ -85,7 +88,9 @@ export async function POST(request: Request) {
       otps[cleanTarget] = { otp: code, expiresAt };
       writeOTPs(otps);
 
-      console.log(`\n[OTP DISPATCH] Destination: ${cleanTarget} | OTP Code: ${code} | Valid 10 mins\n`);
+      if (process.env.NODE_ENV !== 'production') {
+        console.log(`\n[DEV OTP DISPATCH] Destination: ${cleanTarget} | OTP Code: ${code} | Valid 10 mins\n`);
+      }
 
       let realDeliverySuccess = false;
       let deliveryNotice = "";
@@ -187,8 +192,7 @@ export async function POST(request: Request) {
 
       return NextResponse.json({
         success: true,
-        message: realDeliverySuccess ? `OTP sent successfully to ${rawTarget}!` : `OTP code generated for ${rawTarget}.`,
-        simulatedOtp: code,
+        message: realDeliverySuccess ? `OTP sent successfully to ${rawTarget}!` : `If your email/phone is reachable, a 6-digit verification code has been dispatched.`,
         notice: deliveryNotice
       });
     }
@@ -197,20 +201,49 @@ export async function POST(request: Request) {
     // ACTION: Verify OTP & Sign In / Sign Up
     // ==========================================
     if (action === "verify") {
+      const clientIp = getClientIp(request);
       if (!otp) {
         return NextResponse.json({ success: false, error: "Please enter the 6-digit OTP code." }, { status: 400 });
+      }
+
+      const lockCheck = isAuthLocked(clientIp, cleanTarget);
+      if (lockCheck.locked) {
+        logAuditEvent({
+          eventType: 'AUTH_LOCKOUT',
+          severity: 'critical',
+          actorEmail: cleanTarget,
+          actorRole: 'user',
+          ipAddress: clientIp,
+          action: 'OTP verification locked due to repeated failed attempts',
+          status: 'BLOCKED'
+        });
+        return NextResponse.json({
+          success: false,
+          error: `Too many failed OTP attempts. Temporarily locked for ${Math.ceil(lockCheck.retryAfterSeconds / 60)} minute(s).`
+        }, { status: 429 });
       }
 
       const cleanOtp = String(otp).trim();
       const otps = readOTPs();
       const record = otps[cleanTarget];
 
-      // Allow either matching generated OTP or master fallback 123456 for testing
-      const isOtpValid = (record && record.otp === cleanOtp && record.expiresAt > Date.now()) || cleanOtp === "123456";
+      const isOtpValid = Boolean(record && record.otp === cleanOtp && record.expiresAt > Date.now());
 
       if (!isOtpValid) {
+        recordFailedAuth(`auth_fail:${clientIp}:${cleanTarget}`);
+        logAuditEvent({
+          eventType: 'AUTH_LOGIN_FAILURE',
+          severity: 'warning',
+          actorEmail: cleanTarget,
+          actorRole: 'user',
+          ipAddress: clientIp,
+          action: 'Invalid or expired OTP code attempt',
+          status: 'FAILURE'
+        });
         return NextResponse.json({ success: false, error: "Invalid or expired OTP code. Please try again." }, { status: 400 });
       }
+
+      clearFailedAuth(`auth_fail:${clientIp}:${cleanTarget}`);
 
       // Clean up used OTP
       if (record) {
@@ -218,24 +251,26 @@ export async function POST(request: Request) {
         writeOTPs(otps);
       }
 
-      // Check existing accounts across user roles:
-      // 1. Check in Admin Users
+      // 1. Block Admin login via OTP (Admins must use Admin Password + MFA flow)
       const localAdmins = readLocalJSON('admin_users.json');
       const matchedAdmin = localAdmins.find((u: any) =>
         u.email?.trim().toLowerCase() === cleanTarget ||
         u.phone?.trim().replace(/\D/g, '') === cleanTarget.replace(/\D/g, '')
       );
       if (matchedAdmin) {
-        return NextResponse.json({
-          success: true,
-          role: "admin",
-          user: {
-            username: matchedAdmin.username,
-            email: matchedAdmin.email,
-            phone: matchedAdmin.phone || "",
-            role: matchedAdmin.role || "Admin"
-          }
+        logAuditEvent({
+          eventType: 'UNAUTHORIZED_ACCESS_ATTEMPT',
+          severity: 'warning',
+          actorEmail: cleanTarget,
+          actorRole: 'admin',
+          ipAddress: clientIp,
+          action: 'Blocked admin login attempt via public OTP endpoint',
+          status: 'BLOCKED'
         });
+        return NextResponse.json({
+          success: false,
+          error: "Administrator accounts must sign in using verified Admin Password + MFA credentials."
+        }, { status: 403 });
       }
 
       // 2. Check in Volunteer Applications
@@ -245,11 +280,27 @@ export async function POST(request: Request) {
         v.phone?.trim().replace(/\D/g, '') === cleanTarget.replace(/\D/g, '')
       );
       if (matchedVol && matchedVol.status === "Approved") {
-        return NextResponse.json({
+        const volToken = generateAuthToken({
+          id: matchedVol.id,
+          email: matchedVol.email,
+          username: matchedVol.name,
+          role: 'volunteer'
+        });
+        logAuditEvent({
+          eventType: 'AUTH_LOGIN_SUCCESS',
+          severity: 'info',
+          actorEmail: matchedVol.email,
+          actorRole: 'volunteer',
+          ipAddress: clientIp,
+          action: 'Volunteer authenticated via verified OTP',
+          status: 'SUCCESS'
+        });
+        const response = NextResponse.json({
           success: true,
           role: "volunteer",
           user: sanitizeUser(matchedVol)
         });
+        return attachAuthCookies(response, volToken, 'volunteer');
       }
 
       // 3. Check in Standard Users
@@ -259,31 +310,50 @@ export async function POST(request: Request) {
         u.phone?.trim().replace(/\D/g, '') === cleanTarget.replace(/\D/g, '')
       );
 
-      // If user doesn't exist yet, auto-register them seamlessly!
+      // If user doesn't exist yet, auto-register them seamlessly with a cryptographic random password hash!
       if (!matchedUser) {
         const isEmailTarget = cleanTarget.includes('@');
+        const randomPwd = hashPassword(crypto.randomBytes(24).toString('hex'));
         matchedUser = {
           id: Date.now(),
           username: isEmailTarget ? cleanTarget.split('@')[0] : `Donor_${cleanTarget.slice(-4)}`,
           email: isEmailTarget ? cleanTarget : `${cleanTarget}@kanhasarthi.org`,
           phone: isEmailTarget ? "" : rawTarget,
+          password: randomPwd,
           role: "user",
           created_at: new Date().toISOString()
         };
         localUsers.unshift(matchedUser);
         saveLocalJSON('users.json', localUsers);
 
-        // Also attempt insert into Supabase if connected
         try {
           await supabaseAdmin.from('users').insert([matchedUser]);
         } catch (e) {}
       }
 
-      return NextResponse.json({
+      const userToken = generateAuthToken({
+        id: matchedUser.id,
+        email: matchedUser.email,
+        username: matchedUser.username,
+        role: 'user'
+      });
+
+      logAuditEvent({
+        eventType: 'AUTH_LOGIN_SUCCESS',
+        severity: 'info',
+        actorEmail: matchedUser.email,
+        actorRole: 'user',
+        ipAddress: clientIp,
+        action: 'User authenticated via verified OTP',
+        status: 'SUCCESS'
+      });
+
+      const response = NextResponse.json({
         success: true,
         role: "user",
         user: sanitizeUser(matchedUser)
       });
+      return attachAuthCookies(response, userToken, 'user');
     }
 
     return NextResponse.json({ success: false, error: "Invalid action." }, { status: 400 });

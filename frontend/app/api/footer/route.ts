@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getConfig, saveConfig } from '@/lib/config-storage';
+import { requireAuth } from '@/lib/rbac';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -50,6 +51,10 @@ export async function GET() {
 }
 
 export async function POST(req: Request) {
+  const auth = await requireAuth(req, ['admin']);
+  if (!auth.authorized) {
+    return NextResponse.json({ success: false, error: auth.error || 'Unauthorized' }, { status: auth.status });
+  }
   try {
     const payload = await req.json();
     if (typeof payload !== 'object' || payload === null) {

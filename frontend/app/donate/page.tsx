@@ -2,7 +2,7 @@
 import React, { useState, useEffect, Suspense } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useCart } from '@/context/CartContext';
-import { isSessionExpired, clearAllSessions } from '@/lib/session';
+import { isSessionExpired, clearAllSessions, verifyServerSession } from '@/lib/session';
 import { useRouter, useSearchParams } from 'next/navigation';
 
 type PaymentMethod = "Cashfree" | "UPI_QR";
@@ -47,58 +47,50 @@ function DonateCheckoutPageContent() {
       router.push(`/signin?redirect=${encodeURIComponent(fullPath)}&expired=1`);
       return;
     }
-    const auth = localStorage.getItem('auth');
-    const adminAuth = localStorage.getItem('admin_auth');
-    const volunteerSession = localStorage.getItem('volunteer_session');
-    const isLoggedIn = auth === 'true' || adminAuth === 'true' || !!volunteerSession;
 
-    if (!isLoggedIn) {
-      const fullPath = window.location.pathname + window.location.search;
-      router.push(`/signin?redirect=${encodeURIComponent(fullPath)}`);
-      return;
-    }
-
-    // Pre-fill profile fields based on active session type
-    if (auth === 'true') {
-      setFullName(localStorage.getItem("user_name") || "");
-      const storedEmail = localStorage.getItem("user_email") || "";
-      setEmail(storedEmail);
-      setMarketingEmail(storedEmail);
-      const storedPhone = localStorage.getItem("user_phone") || "";
-      setPhone(storedPhone);
-      setMarketingPhone(storedPhone ? (storedPhone.startsWith("+91") ? storedPhone : "+91" + storedPhone) : "+91");
-    } else if (volunteerSession) {
-      try {
-        const vol = JSON.parse(volunteerSession);
-        setFullName(vol.name || "");
-        setEmail(vol.email || "");
-        setMarketingEmail(vol.email || "");
-        setPhone(vol.phone || "");
-        setMarketingPhone(vol.phone ? (vol.phone.startsWith("+91") ? vol.phone : "+91" + vol.phone) : "+91");
-      } catch (e) {
-        console.error("Error parsing volunteer session on donate page:", e);
+    let active = true;
+    verifyServerSession().then((session) => {
+      if (!active) return;
+      if (!session.authenticated || !session.user) {
+        const fullPath = window.location.pathname + window.location.search;
+        router.push(`/signin?redirect=${encodeURIComponent(fullPath)}`);
+        return;
       }
-    } else if (adminAuth === 'true') {
-      setFullName("Administrator");
-      setEmail("admin@kanhafoundation.org");
-      setMarketingEmail("admin@kanhafoundation.org");
-      setPhone("");
-      setMarketingPhone("+91");
-    }
 
-    // Also support donor details passed via search params (e.g. from Donate Monthly)
-    const paramName = searchParams?.get("name");
-    const paramEmail = searchParams?.get("email");
-    const paramPhone = searchParams?.get("phone");
-    if (paramName) setFullName(paramName);
-    if (paramEmail) {
-      setEmail(paramEmail);
-      setMarketingEmail(paramEmail);
-    }
-    if (paramPhone) {
-      setPhone(paramPhone);
-      setMarketingPhone(paramPhone.startsWith("+91") ? paramPhone : "+91" + paramPhone);
-    }
+      const paramName = searchParams?.get("name");
+      const paramEmail = searchParams?.get("email");
+      const paramPhone = searchParams?.get("phone");
+
+      if (session.role === 'user') {
+        const u = session.user;
+        const resolvedName = paramName || u.username || u.name || "";
+        const resolvedEmail = paramEmail || u.email || "";
+        const resolvedPhone = paramPhone || u.phone || "";
+        setFullName(resolvedName);
+        setEmail(resolvedEmail);
+        setMarketingEmail(resolvedEmail);
+        setPhone(resolvedPhone);
+        setMarketingPhone(resolvedPhone ? (resolvedPhone.startsWith("+91") ? resolvedPhone : "+91" + resolvedPhone) : "+91");
+      } else if (session.role === 'volunteer') {
+        const v = session.user;
+        const resolvedName = paramName || v.name || "";
+        const resolvedEmail = paramEmail || v.email || "";
+        const resolvedPhone = paramPhone || v.phone || "";
+        setFullName(resolvedName);
+        setEmail(resolvedEmail);
+        setMarketingEmail(resolvedEmail);
+        setPhone(resolvedPhone);
+        setMarketingPhone(resolvedPhone ? (resolvedPhone.startsWith("+91") ? resolvedPhone : "+91" + resolvedPhone) : "+91");
+      } else if (session.role === 'admin') {
+        const resolvedName = paramName || session.user.username || "Administrator";
+        const resolvedEmail = paramEmail || session.user.email || "";
+        setFullName(resolvedName);
+        setEmail(resolvedEmail);
+        setMarketingEmail(resolvedEmail);
+        setPhone(paramPhone || "");
+        setMarketingPhone("+91");
+      }
+    });
 
     // Fetch active payment / QR settings configured by Admin
     fetch('/api/payment-settings', { cache: 'no-store' })
@@ -110,6 +102,8 @@ function DonateCheckoutPageContent() {
         }
       })
       .catch((err) => console.error('Failed to load payment settings:', err));
+
+    return () => { active = false; };
   }, [router, searchParams]);
 
   const [causesList, setCausesList] = useState<any[]>([]);

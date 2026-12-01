@@ -9,6 +9,7 @@ import {
   getFallbackPath,
   getResilientData,
 } from '@/lib/db-fallback';
+import { requireAuth } from '@/lib/rbac';
 
 export const dynamic = 'force-dynamic';
 
@@ -67,8 +68,12 @@ function normalizeBeneficiaryPics(body: any) {
   return { donation_pic_url, donation_pics, benefit_records };
 }
 
-// GET all beneficiaries
-export async function GET() {
+// GET all beneficiaries (Protected: Admin & Approved Volunteers only)
+export async function GET(request: Request) {
+  const auth = await requireAuth(request, ['admin', 'volunteer']);
+  if (!auth.authorized) {
+    return NextResponse.json({ success: false, error: auth.error || 'Unauthorized' }, { status: auth.status });
+  }
   let beneficiaries: any[] = [];
   let useFallback = false;
 
@@ -119,8 +124,12 @@ export async function GET() {
   });
 }
 
-// POST new beneficiary
+// POST new beneficiary (Admin or Volunteer)
 export async function POST(request: Request) {
+  const auth = await requireAuth(request, ['admin', 'volunteer']);
+  if (!auth.authorized) {
+    return NextResponse.json({ success: false, error: auth.error || 'Unauthorized' }, { status: auth.status });
+  }
   try {
     const body = await request.json();
     const picData = normalizeBeneficiaryPics(body);
@@ -157,8 +166,12 @@ export async function POST(request: Request) {
   }
 }
 
-// PUT (Edit) beneficiary
+// PUT (Edit) beneficiary (Admin or Volunteer)
 export async function PUT(request: Request) {
+  const auth = await requireAuth(request, ['admin', 'volunteer']);
+  if (!auth.authorized) {
+    return NextResponse.json({ success: false, error: auth.error || 'Unauthorized' }, { status: auth.status });
+  }
   try {
     const body = await request.json();
     const { id, ...rest } = body;
@@ -197,8 +210,12 @@ export async function PUT(request: Request) {
   }
 }
 
-// DELETE beneficiary
+// DELETE beneficiary (Admin Only)
 export async function DELETE(request: Request) {
+  const auth = await requireAuth(request, ['admin']);
+  if (!auth.authorized) {
+    return NextResponse.json({ success: false, error: auth.error || 'Unauthorized: Administrator privileges required.' }, { status: auth.status });
+  }
   try {
     let idStr = null;
     try {

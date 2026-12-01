@@ -3,6 +3,7 @@ import fs from 'fs/promises';
 import path from 'path';
 import { supabaseAdmin } from '@/lib/supabase';
 import { getFallbackPath } from '@/lib/db-fallback';
+import { requireAuth } from '@/lib/rbac';
 
 async function readLocalJSON(filename: string) {
   try {
@@ -17,19 +18,17 @@ async function readLocalJSON(filename: string) {
 
 export async function POST(request: Request) {
   try {
-    // Security check to prevent unauthorized database wipes in production
+    const auth = await requireAuth(request, ['admin']);
     const expectedSecret = process.env.SEED_SECRET;
-    
-    if (process.env.NODE_ENV === 'production') {
-      const { searchParams } = new URL(request.url);
-      const secret = searchParams.get('secret') || request.headers.get('x-seed-secret');
-      
-      if (!expectedSecret || secret !== expectedSecret) {
-        return NextResponse.json({ 
-          success: false, 
-          error: "Seeding is restricted in production. Please set SEED_SECRET environment variable and pass it as a '?secret=...' query parameter or 'x-seed-secret' header." 
-        }, { status: 403 });
-      }
+    const { searchParams } = new URL(request.url);
+    const secret = searchParams.get('secret') || request.headers.get('x-seed-secret');
+    const hasSecret = Boolean(expectedSecret && secret === expectedSecret);
+
+    if (!auth.authorized && !hasSecret) {
+      return NextResponse.json({
+        success: false,
+        error: "Unauthorized: Administrator authentication or valid SEED_SECRET required."
+      }, { status: 403 });
     }
 
     // 1. Read local JSON data
