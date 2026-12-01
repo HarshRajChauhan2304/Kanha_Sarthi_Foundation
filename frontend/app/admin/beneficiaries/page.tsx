@@ -15,6 +15,14 @@ interface Child {
   handover_pics?: string[];
 }
 
+interface BenefitPhotoRecord {
+  url: string;
+  month?: string;
+  cause?: string;
+  note?: string;
+  uploaded_at?: string;
+}
+
 interface Beneficiary {
   id: number;
   cause_type?: CauseType;
@@ -36,8 +44,55 @@ interface Beneficiary {
   children?: Child[];
   causes_donated?: string[];
   donation_pic_url: string;
+  donation_pics?: string[];
+  benefit_records?: BenefitPhotoRecord[];
   created_at?: string;
 }
+
+const getCurrentMonthStr = (): string => {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  return `${y}-${m}`;
+};
+
+const formatMonthLabel = (monthStr?: string): string => {
+  if (!monthStr) return "";
+  const match = String(monthStr).match(/^(\d{4})-(\d{2})$/);
+  if (!match) return monthStr;
+  const date = new Date(Number(match[1]), Number(match[2]) - 1, 1);
+  return date.toLocaleDateString("en-IN", { month: "short", year: "numeric" });
+};
+
+const getBeneficiaryPics = (b: Beneficiary): BenefitPhotoRecord[] => {
+  const seen = new Set<string>();
+  const records: BenefitPhotoRecord[] = [];
+
+  if (Array.isArray(b.benefit_records)) {
+    for (const rec of b.benefit_records) {
+      if (rec?.url && !seen.has(rec.url)) {
+        seen.add(rec.url);
+        records.push(rec);
+      }
+    }
+  }
+
+  if (Array.isArray(b.donation_pics)) {
+    for (const url of b.donation_pics) {
+      if (url && !seen.has(url)) {
+        seen.add(url);
+        records.push({ url });
+      }
+    }
+  }
+
+  if (b.donation_pic_url && !seen.has(b.donation_pic_url)) {
+    seen.add(b.donation_pic_url);
+    records.unshift({ url: b.donation_pic_url });
+  }
+
+  return records;
+};
 
 const CAUSE_CONFIG: Record<CauseType, {
   label: string;
@@ -148,7 +203,9 @@ export default function AdminBeneficiariesPage() {
   const [formAddress, setFormAddress] = useState("");
   const [formAadharNumber, setFormAadharNumber] = useState("");
   const [formAadharUploadUrl, setFormAadharUploadUrl] = useState("");
-  const [formDonationPicUrl, setFormDonationPicUrl] = useState("");
+  const [formBenefitRecords, setFormBenefitRecords] = useState<BenefitPhotoRecord[]>([]);
+  const [formBenefitMonth, setFormBenefitMonth] = useState<string>(getCurrentMonthStr());
+  const [formBenefitNote, setFormBenefitNote] = useState("");
   const [formCausesDonated, setFormCausesDonated] = useState<string[]>([]);
   const [formChildren, setFormChildren] = useState<Child[]>([]);
 
@@ -213,6 +270,7 @@ export default function AdminBeneficiariesPage() {
     try {
       const res = await fetch("/api/upload", {
         method: "POST",
+        headers: { "x-admin-request": "true" },
         body: formData,
       });
       const data = await res.json();
@@ -220,7 +278,16 @@ export default function AdminBeneficiariesPage() {
         if (fieldKey === "aadhar_file") {
           setFormAadharUploadUrl(data.url);
         } else if (fieldKey === "donation_pic") {
-          setFormDonationPicUrl(data.url);
+          setFormBenefitRecords((prev) => [
+            ...prev,
+            {
+              url: data.url,
+              month: formBenefitMonth || getCurrentMonthStr(),
+              cause: formSelectedCauseTitle || CAUSE_CONFIG[formCauseType].label,
+              note: formBenefitNote.trim(),
+              uploaded_at: new Date().toISOString(),
+            },
+          ]);
         } else if (fieldKey === "child_aadhar" && childIndex !== undefined) {
           const updatedChildren = [...formChildren];
           updatedChildren[childIndex].aadhar_upload_url = data.url;
@@ -235,6 +302,69 @@ export default function AdminBeneficiariesPage() {
     } finally {
       setUploadingField(null);
     }
+  };
+
+  // Multiple handover / monthly benefit pictures upload for beneficiary
+  const handleDonationPicsUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+
+    setUploadingField("donation_pic");
+    const activeCauseLabel = formSelectedCauseTitle || CAUSE_CONFIG[formCauseType].label;
+    const activeMonth = formBenefitMonth || getCurrentMonthStr();
+    const activeNote = formBenefitNote.trim();
+
+    try {
+      const uploadPromises = Array.from(files).map(async (file) => {
+        const formData = new FormData();
+        formData.append("file", file);
+        const res = await fetch("/api/upload", {
+          method: "POST",
+          headers: { "x-admin-request": "true" },
+          body: formData,
+        });
+        const data = await res.json();
+        return data.success && data.url ? { url: data.url as string, error: null } : { url: null, error: data.error || "Upload failed" };
+      });
+
+      const results = await Promise.all(uploadPromises);
+      const uploadedItems: BenefitPhotoRecord[] = results
+        .filter((r) => r.url)
+        .map((r) => ({
+          url: r.url as string,
+          month: activeMonth,
+          cause: activeCauseLabel,
+          ...(activeNote ? { note: activeNote } : {}),
+          uploaded_at: new Date().toISOString(),
+        }));
+
+      if (uploadedItems.length > 0) {
+        setFormBenefitRecords((prev) => [...prev, ...uploadedItems]);
+      }
+
+      const failed = results.find((r) => r.error);
+      if (failed && uploadedItems.length === 0) {
+        alert("Upload failed: " + failed.error);
+      } else if (failed) {
+        alert(`Uploaded ${uploadedItems.length} photo(s), but some failed: ${failed.error}`);
+      }
+    } catch (err) {
+      console.error("Error uploading beneficiary photos:", err);
+      alert("Failed to upload one or more photos. Please try again.");
+    } finally {
+      setUploadingField(null);
+      e.target.value = "";
+    }
+  };
+
+  const handleRemoveBenefitPic = (index: number) => {
+    setFormBenefitRecords((prev) => prev.filter((_, idx) => idx !== index));
+  };
+
+  const handleUpdateBenefitPicField = (index: number, field: "month" | "note", value: string) => {
+    setFormBenefitRecords((prev) =>
+      prev.map((item, idx) => (idx === index ? { ...item, [field]: value } : item))
+    );
   };
 
   // Multiple handover pictures for child (if Birthday/Family logging)
@@ -322,7 +452,9 @@ export default function AdminBeneficiariesPage() {
     setFormAddress(b.address || "");
     setFormAadharNumber(b.aadhar_number || b.father_aadhar_number || "");
     setFormAadharUploadUrl(b.aadhar_upload_url || b.father_aadhar_upload_url || "");
-    setFormDonationPicUrl(b.donation_pic_url || "");
+    setFormBenefitRecords(getBeneficiaryPics(b));
+    setFormBenefitMonth(getCurrentMonthStr());
+    setFormBenefitNote("");
     setFormCausesDonated(b.causes_donated || []);
     setFormChildren(b.children || []);
     setShowForm(true);
@@ -340,7 +472,9 @@ export default function AdminBeneficiariesPage() {
     setFormAddress("");
     setFormAadharNumber("");
     setFormAadharUploadUrl("");
-    setFormDonationPicUrl("");
+    setFormBenefitRecords([]);
+    setFormBenefitMonth(getCurrentMonthStr());
+    setFormBenefitNote("");
     setFormCausesDonated([]);
     setFormChildren([]);
     setShowForm(true);
@@ -364,8 +498,8 @@ export default function AdminBeneficiariesPage() {
       alert("Please fill Address *");
       return;
     }
-    if (!formDonationPicUrl.trim()) {
-      alert("Please upload Beneficiary / Handover Photo *");
+    if (formBenefitRecords.length === 0) {
+      alert("Please upload at least one Beneficiary / Handover Photo *");
       return;
     }
 
@@ -410,7 +544,9 @@ export default function AdminBeneficiariesPage() {
       father_aadhar_upload_url: formAadharUploadUrl,
       children: formChildren,
       causes_donated: formCausesDonated.length > 0 ? formCausesDonated : [formSelectedCauseTitle || config.label],
-      donation_pic_url: formDonationPicUrl
+      donation_pic_url: formBenefitRecords[0]?.url || "",
+      donation_pics: formBenefitRecords.map((r) => r.url),
+      benefit_records: formBenefitRecords
     };
 
     try {
@@ -700,13 +836,40 @@ export default function AdminBeneficiariesPage() {
                           )}
                         </td>
                         <td className="px-6 py-4">
-                          {b.donation_pic_url ? (
-                            <a href={b.donation_pic_url} target="_blank" rel="noreferrer" className="block relative h-12 w-16 rounded-lg overflow-hidden border border-gray-200 dark:border-zinc-800 shadow-xs hover:scale-105 transition-transform">
-                              <img src={b.donation_pic_url} alt="Proof" className="object-cover w-full h-full" />
-                            </a>
-                          ) : (
-                            <span className="text-[10px] text-red-400 font-bold">Missing</span>
-                          )}
+                          {(() => {
+                            const pics = getBeneficiaryPics(b);
+                            if (pics.length === 0) {
+                              return <span className="text-[10px] text-red-400 font-bold">Missing</span>;
+                            }
+                            const latestPic = pics[pics.length - 1];
+                            return (
+                              <button
+                                type="button"
+                                onClick={() => setViewing(b)}
+                                className="group flex items-center gap-2 text-left cursor-pointer"
+                                title="Click to view all uploaded photos"
+                              >
+                                <div className="relative h-12 w-16 rounded-lg overflow-hidden border border-gray-200 dark:border-zinc-800 shadow-xs group-hover:scale-105 transition-transform shrink-0">
+                                  <img src={latestPic.url} alt="Proof" className="object-cover w-full h-full" />
+                                  {pics.length > 1 && (
+                                    <span className="absolute bottom-0.5 right-0.5 px-1.5 py-0.5 bg-black/80 text-[#52c47c] text-[9px] font-black rounded">
+                                      +{pics.length - 1}
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="text-[10px] leading-tight">
+                                  <span className="font-black text-[#1E4D2B] dark:text-[#52c47c] block">
+                                    {pics.length} {pics.length === 1 ? "Photo" : "Photos"}
+                                  </span>
+                                  {latestPic.month && (
+                                    <span className="text-gray-500 dark:text-zinc-400 block">
+                                      {formatMonthLabel(latestPic.month)}
+                                    </span>
+                                  )}
+                                </div>
+                              </button>
+                            );
+                          })()}
                         </td>
                         <td className="px-6 py-4 text-right">
                           <div className="flex items-center justify-end gap-1.5">
@@ -848,21 +1011,73 @@ export default function AdminBeneficiariesPage() {
                         </div>
                       </div>
 
-                      {/* Handover Proof Picture */}
-                      <div>
-                        <h4 className="text-[10px] font-black text-gray-400 dark:text-zinc-500 uppercase tracking-widest mb-2">Handover / Distribution Picture</h4>
-                        {viewing.donation_pic_url ? (
-                          <div className="relative aspect-video w-full rounded-2xl overflow-hidden border border-gray-200 dark:border-zinc-850 shadow-md">
-                            <img
-                              src={viewing.donation_pic_url}
-                              alt="Handover proof"
-                              className="object-cover w-full h-full"
-                            />
+                      {/* Handover Proof Pictures Gallery */}
+                      {(() => {
+                        const pics = getBeneficiaryPics(viewing);
+                        return (
+                          <div>
+                            <div className="flex items-center justify-between gap-2 mb-2.5">
+                              <h4 className="text-[10px] font-black text-gray-400 dark:text-zinc-500 uppercase tracking-widest">
+                                Handover / Monthly Benefit Pictures ({pics.length})
+                              </h4>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const target = viewing;
+                                  setViewing(null);
+                                  handleStartEdit(target);
+                                }}
+                                className="px-2.5 py-1 bg-[#1E4D2B] hover:bg-[#15381E] text-white text-[10px] font-bold rounded-lg transition-colors cursor-pointer"
+                              >
+                                + Add More Monthly Pics
+                              </button>
+                            </div>
+                            {pics.length > 0 ? (
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                {pics.map((pic, idx) => (
+                                  <div
+                                    key={`${pic.url}-${idx}`}
+                                    className="rounded-2xl overflow-hidden border border-gray-200 dark:border-zinc-850 bg-gray-50 dark:bg-[#101412] shadow-sm flex flex-col"
+                                  >
+                                    <a
+                                      href={pic.url}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                      className="relative aspect-video w-full overflow-hidden block group"
+                                    >
+                                      <img
+                                        src={pic.url}
+                                        alt={`Handover proof ${idx + 1}`}
+                                        className="object-cover w-full h-full group-hover:scale-105 transition-transform"
+                                      />
+                                      <span className="absolute top-2 left-2 px-2 py-0.5 bg-black/75 text-white text-[10px] font-bold rounded-md">
+                                        #{idx + 1}
+                                      </span>
+                                      {pic.month && (
+                                        <span className="absolute bottom-2 left-2 px-2 py-0.5 bg-[#1E4D2B]/90 text-[#52c47c] text-[10px] font-black rounded-md">
+                                          📅 {formatMonthLabel(pic.month)}
+                                        </span>
+                                      )}
+                                    </a>
+                                    {(pic.cause || pic.note) && (
+                                      <div className="px-3 py-2 text-[11px] space-y-0.5 border-t border-gray-200/70 dark:border-zinc-850">
+                                        {pic.cause && (
+                                          <p className="font-bold text-gray-800 dark:text-zinc-200 truncate">{pic.cause}</p>
+                                        )}
+                                        {pic.note && (
+                                          <p className="text-gray-500 dark:text-zinc-400 text-[10px]">{pic.note}</p>
+                                        )}
+                                      </div>
+                                    )}
+                                  </div>
+                                ))}
+                              </div>
+                            ) : (
+                              <p className="text-xs text-red-400 italic">No handover photo recorded.</p>
+                            )}
                           </div>
-                        ) : (
-                          <p className="text-xs text-red-400 italic">No handover photo recorded.</p>
-                        )}
-                      </div>
+                        );
+                      })()}
 
                       {/* Causes */}
                       {viewing.causes_donated && viewing.causes_donated.length > 0 && (
@@ -969,6 +1184,35 @@ export default function AdminBeneficiariesPage() {
                         ))}
                       </select>
                     </div>
+
+                    {/* Multi-Cause Selector for Monthly Recurring Benefits */}
+                    {causes.length > 0 && (
+                      <div className="pt-1">
+                        <label className="block text-[10px] font-bold text-gray-500 dark:text-zinc-400 mb-1.5">
+                          Associated Causes Given (Optional - tap to select multiple):
+                        </label>
+                        <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto pr-1">
+                          {causes.map((c) => {
+                            const active = formCausesDonated.includes(c.title);
+                            return (
+                              <button
+                                key={c.id}
+                                type="button"
+                                onClick={() => handleToggleCause(c.title)}
+                                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-all cursor-pointer ${
+                                  active
+                                    ? "bg-[#1E4D2B] dark:bg-[#52c47c] text-white dark:text-black border-transparent"
+                                    : "bg-white dark:bg-zinc-950 text-gray-600 dark:text-zinc-400 border-gray-200 dark:border-zinc-800 hover:border-[#52c47c]/50"
+                                }`}
+                              >
+                                {active ? "✓ " : "+ "}
+                                {c.title}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
                   </div>
 
                   {/* STEP 2: CAUSE-SPECIFIC BENEFICIARY DETAILS */}
@@ -1126,41 +1370,121 @@ export default function AdminBeneficiariesPage() {
                       />
                     </div>
 
-                    {/* Handover Photo Upload (Universal Mandatory) */}
-                    <div>
-                      <label className="block text-[10px] font-bold text-gray-600 dark:text-zinc-300 uppercase tracking-wider mb-1">
-                        Beneficiary Handover Photo <span className="text-red-500">*</span>
-                      </label>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-center">
-                        <div>
-                          <input
-                            type="file"
-                            accept="image/*"
-                            onChange={(e) => handleUpload(e, "donation_pic")}
-                            className="block w-full text-xs text-zinc-500 file:mr-3 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-gray-150 dark:file:bg-zinc-900 file:text-gray-700 dark:file:text-zinc-300 hover:file:bg-gray-200 dark:hover:file:bg-zinc-800 cursor-pointer"
-                          />
-                          {uploadingField === "donation_pic" && (
-                            <span className="text-xs text-amber-500 font-bold block mt-1 animate-pulse">Uploading photo...</span>
-                          )}
-                        </div>
+                    {/* Multiple Handover / Monthly Benefit Photos Upload (Universal Mandatory) */}
+                    <div className="space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <label className="block text-[10px] font-bold text-gray-600 dark:text-zinc-300 uppercase tracking-wider">
+                          Beneficiary Handover / Monthly Benefit Photos <span className="text-red-500">*</span>
+                        </label>
+                        <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/10 text-[#1E4D2B] dark:text-[#52c47c] border border-emerald-500/20 text-[10px] font-black">
+                          {formBenefitRecords.length} {formBenefitRecords.length === 1 ? "Photo" : "Photos"} Added
+                        </span>
+                      </div>
 
-                        {formDonationPicUrl ? (
-                          <div className="relative aspect-video w-full rounded-xl overflow-hidden border border-gray-200 dark:border-zinc-800 shadow">
-                            <img
-                              src={formDonationPicUrl}
-                              alt="Handover preview"
-                              className="object-cover w-full h-full"
-                            />
-                            <span className="absolute bottom-1 right-1 px-2 py-0.5 bg-black/70 text-[#52c47c] text-[10px] font-bold rounded">
-                              ✓ Photo Ready
-                            </span>
-                          </div>
-                        ) : (
-                          <div className="h-16 bg-white dark:bg-zinc-950 border border-dashed border-gray-300 dark:border-zinc-800 rounded-xl flex items-center justify-center text-xs text-gray-400">
-                            Please upload handover photo *
-                          </div>
+                      <p className="text-[11px] text-gray-500 dark:text-zinc-400">
+                        You can select multiple photos at once, or come back every month and upload new benefit distribution photos without deleting previous ones.
+                      </p>
+
+                      {/* Optional Month & Note Tag for upcoming upload batch */}
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 bg-white dark:bg-zinc-950 rounded-xl border border-gray-200 dark:border-zinc-800">
+                        <div>
+                          <label className="block text-[10px] font-bold text-gray-500 dark:text-zinc-400 uppercase tracking-wider mb-1">
+                            Benefit Month Tag <span className="font-normal lowercase">(optional)</span>
+                          </label>
+                          <input
+                            type="month"
+                            value={formBenefitMonth}
+                            onChange={(e) => setFormBenefitMonth(e.target.value)}
+                            className="w-full px-3 py-2 bg-gray-50 dark:bg-[#101412] border border-gray-200 dark:border-zinc-800 rounded-lg text-xs text-gray-900 dark:text-white focus:outline-none focus:ring-1 focus:ring-[#52c47c]"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[10px] font-bold text-gray-500 dark:text-zinc-400 uppercase tracking-wider mb-1">
+                            Monthly Benefit Note <span className="font-normal lowercase">(optional)</span>
+                          </label>
+                          <input
+                            type="text"
+                            value={formBenefitNote}
+                            onChange={(e) => setFormBenefitNote(e.target.value)}
+                            placeholder="e.g. Dec Sanitary Pads / Ration Kit"
+                            className="w-full px-3 py-2 bg-gray-50 dark:bg-[#101412] border border-gray-200 dark:border-zinc-800 rounded-lg text-xs text-gray-900 dark:text-white focus:outline-none focus:ring-1 focus:ring-[#52c47c]"
+                          />
+                        </div>
+                      </div>
+
+                      {/* Multi-file Picker */}
+                      <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+                        <input
+                          type="file"
+                          accept="image/*"
+                          multiple
+                          onChange={handleDonationPicsUpload}
+                          className="block w-full text-xs text-zinc-500 file:mr-3 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-[#1E4D2B] file:text-white hover:file:bg-[#15381E] cursor-pointer"
+                        />
+                        {uploadingField === "donation_pic" && (
+                          <span className="text-xs text-amber-500 font-bold shrink-0 animate-pulse">
+                            Uploading photo(s)...
+                          </span>
                         )}
                       </div>
+
+                      {/* Uploaded Photos Gallery Grid */}
+                      {formBenefitRecords.length > 0 ? (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 pt-1">
+                          {formBenefitRecords.map((item, idx) => (
+                            <div
+                              key={`${item.url}-${idx}`}
+                              className="relative rounded-xl overflow-hidden border border-gray-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 shadow-sm flex flex-col"
+                            >
+                              <div className="relative aspect-video w-full overflow-hidden bg-black/5">
+                                <img
+                                  src={item.url}
+                                  alt={`Handover preview ${idx + 1}`}
+                                  className="object-cover w-full h-full"
+                                />
+                                <span className="absolute top-1.5 left-1.5 px-2 py-0.5 bg-black/75 text-white text-[10px] font-bold rounded">
+                                  #{idx + 1}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemoveBenefitPic(idx)}
+                                  title="Remove this photo"
+                                  className="absolute top-1.5 right-1.5 h-6 w-6 rounded-full bg-red-600/90 hover:bg-red-700 text-white text-xs font-black flex items-center justify-center shadow cursor-pointer"
+                                >
+                                  ×
+                                </button>
+                                <a
+                                  href={item.url}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="absolute bottom-1.5 right-1.5 px-2 py-0.5 bg-black/75 text-[#52c47c] text-[10px] font-bold rounded hover:underline"
+                                >
+                                  View ↗
+                                </a>
+                              </div>
+                              <div className="p-2 space-y-1.5 border-t border-gray-100 dark:border-zinc-800">
+                                <input
+                                  type="month"
+                                  value={item.month || ""}
+                                  onChange={(e) => handleUpdateBenefitPicField(idx, "month", e.target.value)}
+                                  className="w-full px-2 py-1 bg-gray-50 dark:bg-[#101412] border border-gray-200 dark:border-zinc-800 rounded text-[10px] text-gray-800 dark:text-zinc-200 focus:outline-none"
+                                />
+                                <input
+                                  type="text"
+                                  value={item.note || ""}
+                                  onChange={(e) => handleUpdateBenefitPicField(idx, "note", e.target.value)}
+                                  placeholder="Note / Cause for this pic..."
+                                  className="w-full px-2 py-1 bg-gray-50 dark:bg-[#101412] border border-gray-200 dark:border-zinc-800 rounded text-[10px] text-gray-800 dark:text-zinc-200 focus:outline-none"
+                                />
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <div className="h-20 bg-white dark:bg-zinc-950 border border-dashed border-gray-300 dark:border-zinc-800 rounded-xl flex items-center justify-center text-xs text-gray-400">
+                          Select one or multiple handover photos above *
+                        </div>
+                      )}
                     </div>
                   </div>
 

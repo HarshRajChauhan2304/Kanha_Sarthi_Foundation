@@ -63,9 +63,15 @@ export async function OPTIONS() {
 
 export async function POST(request: Request) {
   try {
-    // 1. IP-based Rate Limiting (max 20 uploads per hour)
+    // 1. IP-based Rate Limiting (higher allowance for admin/volunteer multi-photo uploads)
     const clientIp = getClientIp(request);
-    const rateLimit = checkRateLimit(`upload:${clientIp}`, 20, 60 * 60 * 1000);
+    const referer = request.headers.get('referer') || '';
+    const isStaffPanel =
+      request.headers.get('x-admin-request') === 'true' ||
+      referer.includes('/admin') ||
+      referer.includes('/volunteer');
+    const maxUploadsPerHour = isStaffPanel ? 150 : 30;
+    const rateLimit = checkRateLimit(`upload:${clientIp}`, maxUploadsPerHour, 60 * 60 * 1000);
     if (!rateLimit.allowed) {
       return NextResponse.json(
         {
@@ -135,10 +141,11 @@ export async function POST(request: Request) {
       else contentType = 'image/jpeg';
     }
 
-    // Generate safe, randomized filename preventing path traversal
+    // Generate safe, randomized filename preventing path traversal & parallel upload collisions
     const baseName = originalName.substring(0, originalName.lastIndexOf('.')) || 'file';
     const sanitizedBase = baseName.replace(/[^a-zA-Z0-9_-]/g, '_').substring(0, 40);
-    const filename = `${Date.now()}_${sanitizedBase}.${ext}`;
+    const uniqueSuffix = Math.random().toString(36).slice(2, 7);
+    const filename = `${Date.now()}_${uniqueSuffix}_${sanitizedBase}.${ext}`;
 
     // Attempt 1: Upload to Supabase Storage
     try {

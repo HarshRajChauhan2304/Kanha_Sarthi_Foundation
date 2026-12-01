@@ -1,10 +1,63 @@
 import { NextResponse } from 'next/server';
-import { supabase, supabaseAdmin } from '@/lib/supabase';
+import { supabaseAdmin } from '@/lib/supabase';
 import fs from 'fs';
 import path from 'path';
-import { resilientDelete, resilientPost, resilientPut, getFallbackPath } from '@/lib/db-fallback';
+import {
+  resilientDelete,
+  resilientPost,
+  resilientPut,
+  getFallbackPath,
+  getResilientData,
+} from '@/lib/db-fallback';
 
 export const dynamic = 'force-dynamic';
+
+function normalizeBeneficiaryPics(body: any) {
+  const rawRecords = Array.isArray(body.benefit_records) ? body.benefit_records : [];
+  const rawPics = Array.isArray(body.donation_pics) ? body.donation_pics : [];
+
+  const seen = new Set<string>();
+  const benefit_records: Array<{
+    url: string;
+    month?: string;
+    cause?: string;
+    note?: string;
+    uploaded_at?: string;
+  }> = [];
+
+  for (const rec of rawRecords) {
+    if (rec && typeof rec.url === 'string' && rec.url.trim() && !seen.has(rec.url.trim())) {
+      const cleanUrl = rec.url.trim();
+      seen.add(cleanUrl);
+      benefit_records.push({
+        url: cleanUrl,
+        ...(rec.month ? { month: String(rec.month) } : {}),
+        ...(rec.cause ? { cause: String(rec.cause) } : {}),
+        ...(rec.note ? { note: String(rec.note) } : {}),
+        ...(rec.uploaded_at ? { uploaded_at: String(rec.uploaded_at) } : {}),
+      });
+    }
+  }
+
+  for (const url of rawPics) {
+    if (typeof url === 'string' && url.trim() && !seen.has(url.trim())) {
+      const cleanUrl = url.trim();
+      seen.add(cleanUrl);
+      benefit_records.push({ url: cleanUrl });
+    }
+  }
+
+  if (typeof body.donation_pic_url === 'string' && body.donation_pic_url.trim() && !seen.has(body.donation_pic_url.trim())) {
+    const cleanUrl = body.donation_pic_url.trim();
+    seen.add(cleanUrl);
+    benefit_records.unshift({ url: cleanUrl });
+  }
+
+  const donation_pics = benefit_records.map((r) => r.url);
+  const donation_pic_url = donation_pics[0] || "";
+
+  return { donation_pic_url, donation_pics, benefit_records };
+}
 
 // GET all beneficiaries
 export async function GET() {
@@ -37,20 +90,24 @@ export async function GET() {
 
   if (useFallback) {
     try {
-      const fallbackPath = getFallbackPath('beneficiaries.json');
-      if (fs.existsSync(fallbackPath)) {
-        const fileContent = fs.readFileSync(fallbackPath, 'utf-8');
-        beneficiaries = JSON.parse(fileContent);
+      const resilientList = await getResilientData<any[]>('beneficiaries.json', []);
+      if (Array.isArray(resilientList)) {
+        beneficiaries = resilientList;
       }
     } catch (e) {
-      console.error("Failed to read beneficiaries fallback JSON:", e);
+      console.error("Failed to read beneficiaries resilient fallback:", e);
     }
   }
 
-  return NextResponse.json(beneficiaries, {
+  const normalized = (Array.isArray(beneficiaries) ? beneficiaries : []).map((b) => ({
+    ...b,
+    ...normalizeBeneficiaryPics(b),
+  }));
+
+  return NextResponse.json(normalized, {
     headers: {
-      'Cache-Control': 'no-store, max-age=0, must-revalidate'
-    }
+      'Cache-Control': 'no-store, max-age=0, must-revalidate',
+    },
   });
 }
 
@@ -58,6 +115,7 @@ export async function GET() {
 export async function POST(request: Request) {
   try {
     const body = await request.json();
+    const picData = normalizeBeneficiaryPics(body);
 
     const result = await resilientPost({
       table: 'beneficiaries',
@@ -81,8 +139,8 @@ export async function POST(request: Request) {
         mother_aadhar_upload_url: body.mother_aadhar_upload_url || "",
         children: body.children || [],
         causes_donated: body.causes_donated || [],
-        donation_pic_url: body.donation_pic_url || ""
-      }
+        ...picData,
+      },
     });
 
     return NextResponse.json({ success: result.success, item: result.item }, { status: 201 });
@@ -96,6 +154,7 @@ export async function PUT(request: Request) {
   try {
     const body = await request.json();
     const { id, ...rest } = body;
+    const picData = normalizeBeneficiaryPics(rest);
 
     const result = await resilientPut({
       table: 'beneficiaries',
@@ -120,8 +179,8 @@ export async function PUT(request: Request) {
         mother_aadhar_upload_url: rest.mother_aadhar_upload_url || "",
         children: rest.children || [],
         causes_donated: rest.causes_donated || [],
-        donation_pic_url: rest.donation_pic_url || ""
-      }
+        ...picData,
+      },
     });
 
     return NextResponse.json({ success: result.success, item: result.item });
@@ -152,7 +211,7 @@ export async function DELETE(request: Request) {
     const result = await resilientDelete({
       table: 'beneficiaries',
       idOrKey: id,
-      fallbackFile: 'beneficiaries.json'
+      fallbackFile: 'beneficiaries.json',
     });
 
     return NextResponse.json(result);
