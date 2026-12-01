@@ -1646,13 +1646,18 @@ export default function AdminPanelPage() {
       });
       const data = await res.json();
       if (data.success) {
-        triggerAlert(`Application for ${app.name} approved!`);
+        triggerAlert(`Application for ${app.name} approved! Redirecting to WhatsApp (+91 8287765159)...`);
         fetchData();
 
-        // Launch simulated WhatsApp text window
-        const cleanPhone = app.phone.replace(/[^0-9]/g, "");
-        const msg = encodeURIComponent(`Hello ${app.name},\n\nThank you for joining as a volunteer with Kanha Sarthi Foundation! Your application has been approved. Welcome to the team! ❤️`);
-        window.open(`https://wa.me/${cleanPhone}?text=${msg}`, '_blank');
+        // Redirect to WhatsApp +91 8287765159 with approved volunteer message
+        const msg = encodeURIComponent(
+          `Hello Kanha Sarthi Foundation! 🙏\n\nVolunteer Approved ✅\nName: ${app.name}\nPhone: ${app.phone || 'N/A'}\nEmail: ${app.email || 'N/A'}\nCity: ${app.city || 'N/A'}\nSkills: ${(app.skills || []).join(', ') || 'General'}\n\nThank you for joining Kanha Sarthi Foundation! Welcome to the team! ❤️`
+        );
+        const waUrl = `https://wa.me/918287765159?text=${msg}`;
+        const popup = window.open(waUrl, '_blank', 'noopener,noreferrer');
+        if (!popup) {
+          window.location.href = waUrl;
+        }
       } else {
         triggerAlert(data.error || "Approval failed.");
       }
@@ -3237,6 +3242,15 @@ export default function AdminPanelPage() {
                               <span className="px-3 py-1 bg-emerald-950/30 text-emerald-450 border border-emerald-900/40 rounded-lg text-xs font-bold">
                                 Approved ✅
                               </span>
+                              <a
+                                href={`https://wa.me/918287765159?text=${encodeURIComponent(`Hello Kanha Sarthi Foundation! 🙏\n\nApproved Volunteer: ${app.name}\nPhone: ${app.phone || 'N/A'}\nCity: ${app.city || 'N/A'}`)}`}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="px-2.5 py-1 bg-[#1E4D2B] hover:bg-[#15381E] text-white font-black uppercase rounded text-[10px] cursor-pointer shadow-md"
+                                title="Send WhatsApp message to +91 8287765159"
+                              >
+                                💬 WhatsApp
+                              </a>
                               <button
                                 onClick={() => handleOpenAssignTaskModal(app)}
                                 className="px-2.5 py-1 bg-amber-500 hover:bg-amber-600 text-black font-black uppercase rounded text-[10px] cursor-pointer shadow-md"

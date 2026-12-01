@@ -655,6 +655,27 @@ export default function VolunteerProfilePage() {
             </button>
           </div>
 
+          {volunteer?.status === "Approved" && (
+            <div className="mb-6 p-4 rounded-2xl bg-emerald-950/30 border border-emerald-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <p className="text-xs font-black text-[#52c47c] uppercase tracking-wider">
+                  ✅ Volunteer Application Approved
+                </p>
+                <p className="text-xs text-zinc-300 mt-0.5">
+                  Onboarding & task coordination ke liye Official WhatsApp (+91 8287765159) par message karein.
+                </p>
+              </div>
+              <a
+                href={`https://wa.me/918287765159?text=${encodeURIComponent(`Namaste Kanha Sarthi Foundation! 🙏\n\nMera Volunteer Application approve ho gaya hai.\nName: ${volunteer?.name || ''}\nPhone: ${volunteer?.phone || ''}\nCity: ${volunteer?.city || ''}\n\nPlease share further onboarding details.`)}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="px-4 py-2.5 bg-[#1E4D2B] hover:bg-[#15381E] text-white text-xs font-black rounded-xl shadow transition-all shrink-0 text-center"
+              >
+                💬 Message on WhatsApp
+              </a>
+            </div>
+          )}
+
           <AnimatePresence mode="wait">
             {!isEditing ? (
 

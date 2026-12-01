@@ -2,16 +2,16 @@ import { NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabase';
 import fs from 'fs';
 import path from 'path';
-import { syncVolunteerToHighlights, getFallbackPath } from '@/lib/db-fallback';
-import { verifyAdminAuth } from '@/lib/admin-auth';
+import { syncVolunteerToHighlights, getFallbackPath, getResilientData, saveResilientFallback } from '@/lib/db-fallback';
+import { requireAuth } from '@/lib/rbac';
 import { logAuditEvent } from '@/lib/audit-logger';
 import { getClientIp } from '@/lib/rate-limiter';
 
 export async function POST(request: Request) {
   try {
-    const auth = verifyAdminAuth(request);
+    const auth = await requireAuth(request, ['admin']);
     if (!auth.authorized) {
-      return NextResponse.json({ success: false, error: "Unauthorized: Administrator privileges required to approve volunteers." }, { status: 401 });
+      return NextResponse.json({ success: false, error: auth.error || "Unauthorized: Administrator privileges required to approve volunteers." }, { status: auth.status });
     }
 
     const body = await request.json();
@@ -42,19 +42,15 @@ export async function POST(request: Request) {
       }
     }
 
-    // If not found in Supabase or ID is out of range, look in local JSON fallback
+    // If not found in Supabase or ID is out of range, look in cloud/local JSON fallback
     if (!app) {
       try {
-        const fallbackPath = getFallbackPath('volunteer_applications.json');
-        if (fs.existsSync(fallbackPath)) {
-          const fileContent = fs.readFileSync(fallbackPath, 'utf-8');
-          const currentData = JSON.parse(fileContent);
-          if (Array.isArray(currentData)) {
-            app = currentData.find((item: any) => String(item.id) === String(id));
-          }
+        const currentData = await getResilientData<any[]>('volunteer_applications.json', []);
+        if (Array.isArray(currentData)) {
+          app = currentData.find((item: any) => String(item.id) === String(id));
         }
       } catch (err) {
-        console.error("Failed to read local volunteer_applications for approval:", err);
+        console.error("Failed to read resilient volunteer_applications for approval:", err);
       }
     }
 
@@ -157,26 +153,21 @@ export async function POST(request: Request) {
       }
     }
 
-    // 2.5 Update status to 'Approved' in the local JSON fallback
+    // 2.5 Update status to 'Approved' in resilient cloud storage & local JSON fallback
     try {
-      const fallbackPath = getFallbackPath('volunteer_applications.json');
-      if (fs.existsSync(fallbackPath)) {
-        const fileContent = fs.readFileSync(fallbackPath, 'utf-8');
-        const currentData = JSON.parse(fileContent);
-        if (Array.isArray(currentData)) {
-          const idx = currentData.findIndex((item: any) => String(item.id) === String(id));
-          if (idx !== -1) {
-            currentData[idx].status = 'Approved';
-            currentData[idx].internship_start_date = joiningDate;
-            currentData[idx].internship_end_date = completionDate;
-            // Sync the updated ID if it was synced to Supabase
-            currentData[idx].id = app.id;
-            fs.writeFileSync(fallbackPath, JSON.stringify(currentData, null, 2), 'utf-8');
-          }
+      const currentData = await getResilientData<any[]>('volunteer_applications.json', []);
+      if (Array.isArray(currentData)) {
+        const idx = currentData.findIndex((item: any) => String(item.id) === String(id));
+        if (idx !== -1) {
+          currentData[idx].status = 'Approved';
+          currentData[idx].internship_start_date = joiningDate;
+          currentData[idx].internship_end_date = completionDate;
+          currentData[idx].id = app.id;
+          await saveResilientFallback('volunteer_applications.json', currentData);
         }
       }
     } catch (e) {
-      console.warn("Local JSON update failed in approve route:", e);
+      console.warn("Resilient JSON update failed in approve route:", e);
     }
 
     // Sync approved volunteer to about highlights page
@@ -227,7 +218,7 @@ Message:
     logAuditEvent({
       eventType: 'VOLUNTEER_APPROVE',
       severity: 'info',
-      actorEmail: auth.admin?.e || 'admin',
+      actorEmail: auth.user?.email || 'admin',
       actorRole: 'admin',
       ipAddress: getClientIp(request),
       action: `Approved volunteer application for ${app.name} (${app.email})`,
