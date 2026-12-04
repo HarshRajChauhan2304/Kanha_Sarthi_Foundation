@@ -68,12 +68,12 @@ export default function Footer() {
       <div className="mx-auto max-w-7xl">
         
         {/* Main 3-Column Responsive Grid */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-8 text-center md:text-left">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-8 text-left">
           
           {/* Column 1: Company Overview */}
-          <div className="space-y-3 md:pl-8 text-center md:text-left">
+          <div className="space-y-3 md:pl-8 text-left">
             {footerData?.logo && (
-              <div className="flex justify-center md:justify-start pb-1">
+              <div className="flex justify-start pb-1">
                 <img
                   src={footerData.logo}
                   alt="Footer Logo"
@@ -93,8 +93,8 @@ export default function Footer() {
           </div>
 
           {/* Column 2: Quick Links */}
-          <div className="space-y-3 flex flex-col items-center md:items-center">
-            <div className="w-fit text-center md:text-left">
+          <div className="space-y-3 flex flex-col items-start md:items-center">
+            <div className="w-fit text-left">
               <h3 className="text-[8px] sm:text-[10px] font-black text-[#52c47c] uppercase tracking-widest">
                 Quick Links
               </h3>
@@ -107,14 +107,14 @@ export default function Footer() {
           </div>
 
           {/* Column 3: Contact Us */}
-          <div className="space-y-3 flex flex-col items-center md:items-end">
-            <div className="w-fit flex flex-col items-center md:items-end">
-              <div className="space-y-3 text-[9px] sm:text-xs font-bold text-white flex flex-col items-center md:items-end">
+          <div className="space-y-3 flex flex-col items-start md:items-end">
+            <div className="w-full md:w-fit flex flex-col items-start md:items-end">
+              <div className="space-y-3 text-[9px] sm:text-xs font-bold text-white flex flex-col items-start md:items-end">
                 <h3 className="text-[8px] sm:text-[10px] font-black text-[#52c47c] uppercase tracking-widest">
                   Contact Us
                 </h3>
                 
-                <div className="leading-relaxed text-center md:text-right">
+                <div className="leading-relaxed text-left md:text-right">
                   <p className="text-zinc-150 font-medium text-[8px] sm:text-xs">
                     Need help fast?{" "}
                     <a href="/contact" className="underline hover:text-emerald-350 transition-colors">
@@ -122,7 +122,7 @@ export default function Footer() {
                     </a>{" "}
                     or email
                   </p>
-                  <div className="flex items-center justify-center md:justify-end gap-1.5 mt-1 flex-wrap">
+                  <div className="flex items-center justify-start md:justify-end gap-1.5 mt-1 flex-wrap">
                     <a 
                       href={`mailto:${footerData?.contact?.email || 'kanhasarthifoundation223@gmail.com'}`}
                       onClick={handleEmailClick}
@@ -152,7 +152,7 @@ export default function Footer() {
               </div>
 
               {/* Social Icons horizontal row */}
-              <div className="flex items-center justify-center md:justify-end gap-3 sm:gap-5 pt-3">
+              <div className="flex items-center justify-start md:justify-end gap-3 sm:gap-5 pt-3">
                 {(footerData?.social || []).map((s: any, idx: number) => {
                   const platform = s?.platform?.toLowerCase() || '';
                   if (platform === 'instagram') {
@@ -233,7 +233,7 @@ export default function Footer() {
               </div>
 
               {whatsappLink && (
-                <div className="pt-4 w-full flex justify-center md:justify-end">
+                <div className="pt-4 w-full flex justify-start md:justify-end">
                   <a
                     href={whatsappLink}
                     target="_blank"
@@ -256,7 +256,7 @@ export default function Footer() {
         <div className="border-t border-emerald-900/20 my-6" />
 
         {/* Bottom Row */}
-        <div className="flex flex-col sm:flex-row justify-between items-center gap-2 text-[8px] sm:text-[10px] font-black text-white/50 tracking-wider md:pl-8 text-center sm:text-left">
+        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 text-[8px] sm:text-[10px] font-black text-white/50 tracking-wider md:pl-8 text-left">
           <p className="uppercase">
             {footerData?.copyrightText
               ? (footerData.copyrightText.toLowerCase().includes("copyright")
