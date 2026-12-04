@@ -563,6 +563,8 @@ export default function AdminPanelPage() {
   const [isUpdatingMfa, setIsUpdatingMfa] = useState(false);
   const [adminNewPassword, setAdminNewPassword] = useState("");
   const [adminConfirmNewPassword, setAdminConfirmNewPassword] = useState("");
+  const [showPendingDeleteModal, setShowPendingDeleteModal] = useState(false);
+  const [deletingPendingId, setDeletingPendingId] = useState<string | number | null>(null);
 
   // Verify Admin session strictly via server HttpOnly cookie on mount
   useEffect(() => {
@@ -1913,6 +1915,39 @@ export default function AdminPanelPage() {
     }
   };
 
+  const handleDeletePendingAppDirect = async (app: VolunteerApplication) => {
+    if (!window.confirm(`Delete unwanted pending application from "${app.name}" (${app.email || app.phone || 'N/A'})?`)) {
+      return;
+    }
+    setDeletingPendingId(app.id);
+    try {
+      const endpoint = `/api/volunteer?id=${app.id}${app.email ? `&email=${encodeURIComponent(app.email)}` : ''}`;
+      const res = await fetch(endpoint, {
+        method: 'DELETE',
+        headers: getAdminAuthHeaders(),
+        credentials: 'include',
+      });
+      const result = await res.json();
+      if (result.success) {
+        setVolApps((prev) =>
+          prev.filter(
+            (a) =>
+              String(a.id) !== String(app.id) &&
+              (!app.email || a.email?.trim().toLowerCase() !== app.email.trim().toLowerCase())
+          )
+        );
+        triggerAlert(`Deleted pending application for ${app.name}.`);
+      } else {
+        triggerAlert(result.error || 'Failed to delete volunteer application.');
+      }
+    } catch (error) {
+      console.error('Delete pending volunteer error:', error);
+      triggerAlert('Failed to delete volunteer application.');
+    } finally {
+      setDeletingPendingId(null);
+    }
+  };
+
   const handleDelete = async (idOrKey: any, extraParam?: string) => {
     const isApp = activeTab === "Applications";
     const isMedia = activeTab === "PageMedia";
@@ -2456,20 +2491,42 @@ export default function AdminPanelPage() {
         </div>
 
         {/* Pending Volunteer Applications Notification Banner */}
-        {volApps.filter(app => app.status === "Pending" || !app.status).length > 0 && (
-          <div className="mb-8 p-4 bg-amber-500/10 border border-amber-500/20 rounded-2xl flex items-center justify-between text-amber-200 text-xs font-bold shadow-md animate-pulse">
-            <div className="flex items-center gap-2">
-              <span className="text-sm">🔔</span>
-              <span>You have {volApps.filter(app => app.status === "Pending" || !app.status).length} pending volunteer applications awaiting review and approval.</span>
+        {(() => {
+          const pendingApps = volApps.filter(app => app.status === "Pending" || !app.status);
+          if (pendingApps.length === 0) return null;
+          return (
+            <div className="mb-8 p-4 bg-amber-500/10 border border-amber-500/20 rounded-2xl flex flex-wrap items-center justify-between gap-3 text-amber-200 text-xs font-bold shadow-md">
+              <div className="flex items-center gap-2">
+                <span className="text-sm">🔔</span>
+                <span>You have {pendingApps.length} pending volunteer {pendingApps.length === 1 ? "application" : "applications"} awaiting review and approval.</span>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("Applications")}
+                  className="px-4 py-1.5 bg-[#F3A61E] hover:bg-[#d68f12] text-black rounded-lg transition-colors cursor-pointer text-[10px] font-black uppercase tracking-wider shadow-sm"
+                >
+                  Review Apps
+                </button>
+                <button
+                  type="button"
+                  disabled={deletingPendingId !== null}
+                  onClick={() => {
+                    if (pendingApps.length === 1) {
+                      handleDeletePendingAppDirect(pendingApps[0]);
+                    } else {
+                      setShowPendingDeleteModal(true);
+                    }
+                  }}
+                  className="px-3.5 py-1.5 bg-red-600/20 hover:bg-red-600 border border-red-500/40 text-red-200 hover:text-white rounded-lg transition-colors cursor-pointer text-[10px] font-black uppercase tracking-wider shadow-sm disabled:opacity-50"
+                  title="Delete unwanted pending volunteer applications"
+                >
+                  🗑️ Delete
+                </button>
+              </div>
             </div>
-            <button
-              onClick={() => setActiveTab("Applications")}
-              className="px-4 py-1.5 bg-[#F3A61E] hover:bg-[#d68f12] text-black rounded-lg transition-colors cursor-pointer text-[10px] font-black uppercase tracking-wider shadow-sm"
-            >
-              Review Apps
-            </button>
-          </div>
-        )}
+          );
+        })()}
 
         {/* Tab Selection Row */}
         <div className="flex border-b border-zinc-900 gap-1.5 mb-10 overflow-x-auto pb-2 scrollbar-none">
@@ -8584,6 +8641,86 @@ export default function AdminPanelPage() {
           </div>
         )}
       </AnimatePresence>
+
+      {/* Quick Delete Pending Volunteer Applications Modal (from top notification banner) */}
+      {showPendingDeleteModal && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-xl rounded-2xl bg-[#101412] border border-zinc-800 shadow-2xl overflow-hidden">
+            <div className="px-6 py-4 border-b border-zinc-800 flex items-center justify-between bg-zinc-900/60">
+              <div>
+                <h3 className="text-base font-black text-white">Pending Volunteer Applications</h3>
+                <p className="text-xs text-zinc-400 mt-0.5">Delete unwanted pending applications directly from here.</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowPendingDeleteModal(false)}
+                className="text-zinc-400 hover:text-white text-xl font-bold px-2 cursor-pointer"
+              >
+                ×
+              </button>
+            </div>
+            <div className="p-5 max-h-[60vh] overflow-y-auto space-y-2.5">
+              {volApps
+                .filter((a) => a.status === "Pending" || !a.status)
+                .map((app) => (
+                  <div
+                    key={app.id}
+                    className="flex items-center justify-between gap-3 p-3 rounded-xl bg-zinc-950 border border-zinc-800"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-sm font-bold text-white truncate">{app.name}</p>
+                      <p className="text-[11px] text-zinc-400 truncate">
+                        {app.email || "No email"} · {app.phone || "No phone"} · {app.city || "N/A"}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowPendingDeleteModal(false);
+                          handleOpenWhatsAppApprovalModal(app);
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600 border border-emerald-500/40 text-emerald-300 hover:text-white text-[10px] font-black uppercase cursor-pointer"
+                      >
+                        Approve
+                      </button>
+                      <button
+                        type="button"
+                        disabled={deletingPendingId === app.id}
+                        onClick={() => handleDeletePendingAppDirect(app)}
+                        className="px-3 py-1.5 rounded-lg bg-red-600/20 hover:bg-red-600 border border-red-500/40 text-red-300 hover:text-white text-[10px] font-black uppercase cursor-pointer disabled:opacity-50"
+                      >
+                        {deletingPendingId === app.id ? "Deleting..." : "🗑️ Delete"}
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              {volApps.filter((a) => a.status === "Pending" || !a.status).length === 0 && (
+                <p className="text-center text-xs text-zinc-400 py-4">No pending volunteer applications remaining.</p>
+              )}
+            </div>
+            <div className="px-6 py-3.5 border-t border-zinc-800 flex items-center justify-between bg-zinc-900/40">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowPendingDeleteModal(false);
+                  setActiveTab("Applications");
+                }}
+                className="text-xs font-bold text-amber-400 hover:underline cursor-pointer"
+              >
+                Open Full Volunteer Apps Tab →
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowPendingDeleteModal(false)}
+                className="px-4 py-1.5 rounded-xl border border-zinc-700 text-zinc-300 text-xs font-bold hover:bg-zinc-900 cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Approve & Send Customizable WhatsApp Modal */}
       {waApprovalModalApp && (
