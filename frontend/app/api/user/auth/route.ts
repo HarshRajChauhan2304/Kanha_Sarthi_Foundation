@@ -8,6 +8,7 @@ import { isAuthLocked, recordFailedAuth, clearFailedAuth, getClientIp } from '@/
 import { sanitizeString } from '@/lib/sanitize';
 import { generateAuthToken, requireAuth, attachAuthCookies } from '@/lib/rbac';
 import { logAuditEvent } from '@/lib/audit-logger';
+import { revokeSessionsForEmail } from '@/lib/session-revocation';
 
 const getLocalUsers = (): any[] => {
   try {
@@ -405,6 +406,44 @@ export async function POST(request: Request) {
       saveLocalUsers(updatedLocalUsers);
 
       const finalUser = updatedUser || updatedLocalUsers.find((u: any) => u.email?.trim().toLowerCase() === (newEmail || currentEmail).trim().toLowerCase());
+
+      // Invalidate all prior sessions immediately if password or email changed
+      const passwordChanged = Boolean(newPassword && newPassword.trim());
+      const targetCleanEmail = (newEmail || currentEmail).trim().toLowerCase();
+      if (passwordChanged || targetCleanEmail !== currentEmail.trim().toLowerCase()) {
+        const revokedAt = await revokeSessionsForEmail(currentEmail.trim().toLowerCase());
+        if (targetCleanEmail !== currentEmail.trim().toLowerCase()) {
+          await revokeSessionsForEmail(targetCleanEmail);
+        }
+        logAuditEvent({
+          eventType: 'AUTH_LOGIN_SUCCESS',
+          severity: 'info',
+          actorEmail: targetCleanEmail,
+          actorRole: auth.user?.role || 'user',
+          ipAddress: clientIp,
+          action: passwordChanged
+            ? 'User changed password; all prior sessions invalidated'
+            : 'User changed email; all prior sessions invalidated',
+          status: 'SUCCESS',
+        });
+
+        const res = NextResponse.json({
+          success: true,
+          user: sanitizeUser(finalUser),
+        });
+        // Keep the initiating owner signed in cleanly if they updated their own profile
+        if (auth.user?.role !== 'admin') {
+          const freshToken = generateAuthToken({
+            id: finalUser?.id || auth.user?.id || 'user',
+            email: targetCleanEmail,
+            username: finalUser?.username || newUsername || auth.user?.username,
+            role: 'user',
+            issuedAt: revokedAt + 1,
+          });
+          return attachAuthCookies(res, freshToken, 'user');
+        }
+        return res;
+      }
 
       return NextResponse.json({
         success: true,

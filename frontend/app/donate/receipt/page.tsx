@@ -24,7 +24,10 @@ function ReceiptPageContent() {
     setIsLoading(true);
     setErrorMsg("");
 
-    fetch(`/api/payment/verify-order?order_id=${orderId}`)
+    fetch(`/api/payment/verify-order?order_id=${encodeURIComponent(orderId)}`, {
+      credentials: 'include',
+      cache: 'no-store'
+    })
       .then(res => res.json())
       .then(data => {
         if (data.success && data.donation) {

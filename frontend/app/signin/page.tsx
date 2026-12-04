@@ -26,6 +26,12 @@ export default function SignIn() {
   const [signupConfirmPassword, setSignupConfirmPassword] = useState("");
   const [showSignupPassword, setShowSignupPassword] = useState(false);
 
+  // Admin 2FA / MFA state
+  const [mfaToken, setMfaToken] = useState("");
+  const [mfaMethod, setMfaMethod] = useState<"totp" | "email">("totp");
+  const [mfaHint, setMfaHint] = useState("");
+  const [mfaOtp, setMfaOtp] = useState("");
+
   // States
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -84,18 +90,30 @@ export default function SignIn() {
 
     setLoading(true);
     try {
+      const payload = mfaToken
+        ? { action: "verify_admin_mfa", mfaToken, otp: mfaOtp.trim() }
+        : { identifier: identifier.trim(), password };
+
       const res = await fetch("/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          identifier: identifier.trim(),
-          password
-        }),
+        credentials: "include",
+        body: JSON.stringify(payload),
       });
       const data = await res.json();
       setLoading(false);
 
+      if (data.success && data.mfaRequired && data.mfaToken) {
+        setMfaToken(data.mfaToken);
+        setMfaMethod(data.mfaMethod === "email" ? "email" : "totp");
+        setMfaHint(data.message || "Enter your 6-digit verification code.");
+        setMfaOtp("");
+        return;
+      }
+
       if (data.success && data.user) {
+        setMfaToken("");
+        setMfaOtp("");
         handleAuthSuccess(data);
       } else {
         setError(data.error || "Invalid username/email or password.");
@@ -288,6 +306,51 @@ export default function SignIn() {
         {/* ======================================================== */}
         {mode === "signin" && (
           <form onSubmit={handleSignIn} className="space-y-2 mt-2.5 text-left">
+            {mfaToken ? (
+              <div className="space-y-2.5">
+                <div className="p-2.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/40 text-[11px] font-medium text-emerald-800 dark:text-emerald-300">
+                  <span className="font-black block uppercase text-[10px] tracking-wider mb-0.5">
+                    {mfaMethod === "totp" ? "🔐 Authenticator App 2FA" : "📧 Admin Email Verification"}
+                  </span>
+                  {mfaHint}
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold text-gray-600 dark:text-zinc-400 uppercase tracking-wider mb-0.5">
+                    6-Digit Verification Code *
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={6}
+                    required
+                    autoFocus
+                    value={mfaOtp}
+                    onChange={(e) => setMfaOtp(e.target.value.replace(/\D/g, ""))}
+                    placeholder="Enter 6-digit code"
+                    className="w-full px-3 py-2 rounded-lg border border-gray-250 dark:border-zinc-750 bg-white dark:bg-zinc-950 text-sm tracking-[0.35em] text-center font-black text-gray-900 dark:text-white focus:outline-none focus:ring-1.5 focus:ring-[#1E4D2B] dark:focus:ring-emerald-500"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={loading || mfaOtp.length < 6}
+                  className="w-full py-2 px-3 rounded-lg bg-[#1E4D2B] hover:bg-[#153e22] dark:bg-emerald-600 dark:hover:bg-emerald-700 text-white font-bold text-xs shadow-sm cursor-pointer disabled:opacity-50"
+                >
+                  {loading ? "Verifying..." : "Verify & Sign In"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMfaToken("");
+                    setMfaOtp("");
+                    setError("");
+                  }}
+                  className="w-full py-1.5 text-[11px] font-bold text-gray-500 hover:text-gray-800 dark:text-zinc-400 dark:hover:text-white cursor-pointer"
+                >
+                  ← Back to Password Sign In
+                </button>
+              </div>
+            ) : (
+              <>
             <div>
               <label className="block text-[10px] font-bold text-gray-600 dark:text-zinc-400 uppercase tracking-wider mb-0.5">
                 Username or Email *
@@ -332,6 +395,8 @@ export default function SignIn() {
             >
               {loading ? "Signing in..." : "Sign In"}
             </button>
+              </>
+            )}
 
             <div className="text-center pt-0.5 text-[10px]">
               <span className="text-gray-500 dark:text-zinc-400">Don't have an account? </span>

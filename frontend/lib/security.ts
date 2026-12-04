@@ -55,20 +55,20 @@ export function isPasswordHashed(password: string): boolean {
 /**
  * Strips password and sensitive credentials from an entity object before sending in response
  */
-export function sanitizeUser<T extends Record<string, any>>(user: T | null | undefined): Omit<T, 'password'> | null {
+export function sanitizeUser<T extends Record<string, any>>(user: T | null | undefined): Omit<T, 'password' | 'totp_secret'> | null {
   if (!user || typeof user !== 'object') return null;
-  const { password, ...safeUser } = user;
+  const { password, totp_secret, ...safeUser } = user;
   return safeUser;
 }
 
 /**
  * Strips password and sensitive credentials from an array of user objects
  */
-export function sanitizeUsers<T extends Record<string, any>>(users: T[] | null | undefined): Omit<T, 'password'>[] {
+export function sanitizeUsers<T extends Record<string, any>>(users: T[] | null | undefined): Omit<T, 'password' | 'totp_secret'>[] {
   if (!Array.isArray(users)) return [];
   return users.map((u) => {
     if (!u || typeof u !== 'object') return u;
-    const { password, ...safeUser } = u;
+    const { password, totp_secret, ...safeUser } = u;
     return safeUser;
   });
 }

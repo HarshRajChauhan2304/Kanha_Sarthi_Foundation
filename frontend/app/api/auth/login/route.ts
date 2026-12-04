@@ -9,6 +9,7 @@ import { generateAdminToken } from '@/lib/admin-auth';
 import { sanitizeString } from '@/lib/sanitize';
 import { generateAuthToken, attachAuthCookies } from '@/lib/rbac';
 import { logAuditEvent } from '@/lib/audit-logger';
+import { evaluateAdminMfaStep, completeAdminMfaChallenge } from '@/lib/mfa';
 
 // Helper to read local JSON files
 const readLocalJSON = (filename: string): any[] => {
@@ -28,6 +29,31 @@ export async function POST(request: Request) {
   try {
     const clientIp = getClientIp(request);
     const body = await request.json();
+
+    // Handle Step-2 Admin MFA completion via unified signin
+    if (body.action === 'verify_admin_mfa') {
+      const { mfaToken, otp } = body;
+      if (!mfaToken || !otp) {
+        return NextResponse.json({ success: false, error: 'MFA challenge token and verification code are required.' }, { status: 400 });
+      }
+      const res = await completeAdminMfaChallenge(String(mfaToken), String(otp), clientIp);
+      if (!res.ok) {
+        return NextResponse.json({ success: false, error: res.error }, { status: res.status });
+      }
+      const response = NextResponse.json({
+        success: true,
+        role: 'admin',
+        user: {
+          username: res.admin.username,
+          email: res.admin.email,
+          phone: res.admin.phone,
+          avatar: res.admin.avatar,
+          role: 'admin',
+        },
+      });
+      return attachAuthCookies(response, res.token, 'admin');
+    }
+
     const { email, username, identifier, password } = body;
 
     const rawIdentifier = sanitizeString(identifier || username || email || "", 150);
@@ -90,14 +116,34 @@ export async function POST(request: Request) {
           })();
         }
 
-        const adminToken = generateAdminToken(admin.username, admin.email);
+        const mfaStep = await evaluateAdminMfaStep({
+          id: admin.id || admin.username,
+          username: admin.username,
+          email: admin.email,
+          phone: admin.phone || "",
+          avatar: admin.avatar || "",
+        });
+
+        if (mfaStep.mfaRequired) {
+          return NextResponse.json({
+            success: true,
+            role: "admin",
+            mfaRequired: true,
+            mfaMethod: mfaStep.mfaMethod,
+            mfaToken: mfaStep.mfaToken,
+            maskedEmail: mfaStep.maskedEmail,
+            message: mfaStep.message,
+          });
+        }
+
+        const adminToken = generateAdminToken(admin.username, admin.email, { mfa: false });
         logAuditEvent({
           eventType: 'AUTH_LOGIN_SUCCESS',
           severity: 'info',
           actorEmail: admin.email,
           actorRole: 'admin',
           ipAddress: clientIp,
-          action: 'Administrator authenticated successfully via unified login',
+          action: 'Administrator authenticated via unified login',
           status: 'SUCCESS'
         });
         const response = NextResponse.json({

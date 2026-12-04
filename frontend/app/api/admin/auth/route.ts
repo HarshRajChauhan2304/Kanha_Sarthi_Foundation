@@ -9,6 +9,17 @@ import { generateAdminToken, verifyAdminAuth } from '@/lib/admin-auth';
 import { attachAuthCookies } from '@/lib/rbac';
 import { sanitizeString } from '@/lib/sanitize';
 import { logAuditEvent } from '@/lib/audit-logger';
+import { revokeSessionsForEmail } from '@/lib/session-revocation';
+import {
+  evaluateAdminMfaStep,
+  completeAdminMfaChallenge,
+  getAdminTotpSecret,
+  saveAdminTotpSecret,
+  generateTotpSecret,
+  buildOtpAuthUri,
+  verifyTotpCode,
+} from '@/lib/mfa';
+import { isEmailServiceConfigured } from '@/lib/email';
 
 const getLocalAdminUsers = (): any[] => {
   try {
@@ -123,7 +134,26 @@ export async function POST(request: Request) {
         })();
       }
 
-      const adminToken = generateAdminToken(admin.username, admin.email);
+      const mfaStep = await evaluateAdminMfaStep({
+        id: admin.id || admin.username,
+        username: admin.username,
+        email: admin.email,
+        phone: admin.phone || "",
+        avatar: admin.avatar || "",
+      });
+
+      if (mfaStep.mfaRequired) {
+        return NextResponse.json({
+          success: true,
+          mfaRequired: true,
+          mfaMethod: mfaStep.mfaMethod,
+          mfaToken: mfaStep.mfaToken,
+          maskedEmail: mfaStep.maskedEmail,
+          message: mfaStep.message,
+        });
+      }
+
+      const adminToken = generateAdminToken(admin.username, admin.email, { mfa: false });
 
       logAuditEvent({
         eventType: 'AUTH_LOGIN_SUCCESS',
@@ -131,7 +161,7 @@ export async function POST(request: Request) {
         actorEmail: admin.email,
         actorRole: 'admin',
         ipAddress: clientIp,
-        action: 'Administrator authenticated successfully',
+        action: 'Administrator authenticated (MFA not yet configured)',
         status: 'SUCCESS'
       });
 
@@ -140,16 +170,105 @@ export async function POST(request: Request) {
         username: admin.username,
         email: admin.email,
         phone: admin.phone || "",
-        mfa_verified: true
+        avatar: admin.avatar || "",
+        mfa_verified: false,
+        mfaSetupRecommended: true
       });
 
       return attachAuthCookies(response, adminToken, 'admin');
     }
 
+    if (action === "verify_mfa") {
+      const { mfaToken, otp } = body;
+      if (!mfaToken || !otp) {
+        return NextResponse.json({ success: false, error: "MFA challenge token and verification code are required." }, { status: 400 });
+      }
+      const res = await completeAdminMfaChallenge(String(mfaToken), String(otp), clientIp);
+      if (!res.ok) {
+        return NextResponse.json({ success: false, error: res.error }, { status: res.status });
+      }
+      const response = NextResponse.json({
+        success: true,
+        username: res.admin.username,
+        email: res.admin.email,
+        phone: res.admin.phone,
+        avatar: res.admin.avatar,
+        mfa_verified: true,
+      });
+      return attachAuthCookies(response, res.token, 'admin');
+    }
+
+    if (action === "mfa_status") {
+      const auth = await verifyAdminAuth(request);
+      if (!auth.authorized || !auth.admin) {
+        return NextResponse.json({ success: false, error: "Unauthorized access." }, { status: 401 });
+      }
+      const totpSecret = await getAdminTotpSecret(auth.admin.e);
+      return NextResponse.json({
+        success: true,
+        totpEnabled: Boolean(totpSecret),
+        emailMfaActive: isEmailServiceConfigured(),
+      });
+    }
+
+    if (action === "setup_totp") {
+      const auth = await verifyAdminAuth(request);
+      if (!auth.authorized || !auth.admin) {
+        return NextResponse.json({ success: false, error: "Unauthorized access." }, { status: 401 });
+      }
+      const secret = generateTotpSecret(20);
+      const otpauthUri = buildOtpAuthUri(secret, auth.admin.e);
+      return NextResponse.json({
+        success: true,
+        secret,
+        otpauthUri,
+      });
+    }
+
+    if (action === "confirm_totp") {
+      const auth = await verifyAdminAuth(request);
+      if (!auth.authorized || !auth.admin) {
+        return NextResponse.json({ success: false, error: "Unauthorized access." }, { status: 401 });
+      }
+      const { secret, code } = body;
+      if (!secret || !code || !verifyTotpCode(String(secret), String(code))) {
+        return NextResponse.json({ success: false, error: "Invalid 6-digit authenticator code. Please verify and retry." }, { status: 400 });
+      }
+      await saveAdminTotpSecret(auth.admin.e, String(secret));
+      logAuditEvent({
+        eventType: 'ADMIN_OPERATION',
+        severity: 'info',
+        actorEmail: auth.admin.e,
+        actorRole: 'admin',
+        ipAddress: clientIp,
+        action: 'Enabled Authenticator App (TOTP) 2FA MFA for Admin account',
+        status: 'SUCCESS',
+      });
+      return NextResponse.json({ success: true, message: "Authenticator 2FA (MFA) enabled successfully!" });
+    }
+
+    if (action === "disable_totp") {
+      const auth = await verifyAdminAuth(request);
+      if (!auth.authorized || !auth.admin) {
+        return NextResponse.json({ success: false, error: "Unauthorized access." }, { status: 401 });
+      }
+      await saveAdminTotpSecret(auth.admin.e, null);
+      logAuditEvent({
+        eventType: 'ADMIN_OPERATION',
+        severity: 'warning',
+        actorEmail: auth.admin.e,
+        actorRole: 'admin',
+        ipAddress: clientIp,
+        action: 'Disabled Authenticator App (TOTP) 2FA MFA for Admin account',
+        status: 'SUCCESS',
+      });
+      return NextResponse.json({ success: true, message: "Authenticator 2FA disabled." });
+    }
+
     if (action === "signup") {
       // Security Check: Only authorized administrators can create new admin accounts
       if (localUsers.length > 0) {
-        const auth = verifyAdminAuth(request);
+        const auth = await verifyAdminAuth(request);
         if (!auth.authorized) {
           return NextResponse.json({
             success: false,
@@ -214,30 +333,40 @@ export async function POST(request: Request) {
     }
 
     if (action === "update") {
-      const auth = verifyAdminAuth(request);
+      const auth = await verifyAdminAuth(request);
       if (!auth.authorized) {
         return NextResponse.json({ success: false, error: "Unauthorized access." }, { status: 401 });
       }
 
-      const { currentEmail, username: newUsername, email: newEmail, phone: newPhone, avatar: newAvatar } = body;
+      const { currentEmail, username: newUsername, email: newEmail, phone: newPhone, avatar: newAvatar, password: newPassword } = body;
       if (!currentEmail) {
         return NextResponse.json({ success: false, error: "Missing currentEmail identifier." }, { status: 400 });
       }
+
+      const cleanCurrentEmail = currentEmail.trim().toLowerCase();
+      const passwordChanged = Boolean(newPassword && String(newPassword).trim());
+      if (passwordChanged && String(newPassword).trim().length < 8) {
+        return NextResponse.json({ success: false, error: "New admin password must be at least 8 characters long." }, { status: 400 });
+      }
+      const hashedNewPassword = passwordChanged ? hashPassword(String(newPassword).trim()) : undefined;
 
       let useFallback = false;
       let updatedAdmin = null;
 
       // 1. Try to update in Supabase
       try {
+        const dbUpdate: any = {
+          username: sanitizeString(newUsername, 50),
+          email: newEmail ? sanitizeString(newEmail, 100).toLowerCase() : undefined,
+          phone: newPhone ? sanitizeString(newPhone, 20) : undefined,
+          avatar: newAvatar
+        };
+        if (hashedNewPassword) dbUpdate.password = hashedNewPassword;
+
         const { data, error } = await supabaseAdmin
           .from('admin_users')
-          .update({
-            username: sanitizeString(newUsername, 50),
-            email: newEmail ? sanitizeString(newEmail, 100).toLowerCase() : undefined,
-            phone: newPhone ? sanitizeString(newPhone, 20) : undefined,
-            avatar: newAvatar
-          })
-          .eq('email', currentEmail.trim().toLowerCase())
+          .update(dbUpdate)
+          .eq('email', cleanCurrentEmail)
           .select()
           .single();
 
@@ -252,13 +381,14 @@ export async function POST(request: Request) {
 
       // 2. Update locally
       const updatedLocalUsers = localUsers.map((u: any) => {
-        if (u.email?.trim().toLowerCase() === currentEmail.trim().toLowerCase()) {
+        if (u.email?.trim().toLowerCase() === cleanCurrentEmail) {
           return {
             ...u,
             username: newUsername ? sanitizeString(newUsername, 50) : u.username,
             email: newEmail ? sanitizeString(newEmail, 100).toLowerCase() : u.email,
             phone: newPhone !== undefined ? sanitizeString(newPhone, 20) : u.phone,
-            avatar: newAvatar || u.avatar
+            avatar: newAvatar || u.avatar,
+            ...(hashedNewPassword ? { password: hashedNewPassword } : {})
           };
         }
         return u;
@@ -266,7 +396,36 @@ export async function POST(request: Request) {
 
       saveLocalAdminUsers(updatedLocalUsers);
 
-      const finalAdmin = updatedAdmin || updatedLocalUsers.find((u: any) => u.email?.trim().toLowerCase() === (newEmail || currentEmail).trim().toLowerCase());
+      const finalEmail = (newEmail ? sanitizeString(newEmail, 100).toLowerCase() : cleanCurrentEmail);
+      const finalAdmin = updatedAdmin || updatedLocalUsers.find((u: any) => u.email?.trim().toLowerCase() === finalEmail);
+
+      // Invalidate all older sessions if password or email changed
+      if (passwordChanged || finalEmail !== cleanCurrentEmail) {
+        const revokedAt = await revokeSessionsForEmail(cleanCurrentEmail);
+        if (finalEmail !== cleanCurrentEmail) {
+          await revokeSessionsForEmail(finalEmail);
+        }
+        logAuditEvent({
+          eventType: 'ADMIN_OPERATION',
+          severity: 'warning',
+          actorEmail: auth.admin?.e || cleanCurrentEmail,
+          actorRole: 'admin',
+          ipAddress: clientIp,
+          action: passwordChanged
+            ? 'Admin password updated; all prior sessions invalidated'
+            : 'Admin email updated; all prior sessions invalidated',
+          status: 'SUCCESS',
+        });
+
+        const freshToken = generateAdminToken(finalAdmin?.username || newUsername || 'Admin', finalEmail, {
+          issuedAt: revokedAt + 1,
+        });
+        const res = NextResponse.json({
+          success: true,
+          admin: sanitizeUser(finalAdmin),
+        });
+        return attachAuthCookies(res, freshToken, 'admin');
+      }
 
       return NextResponse.json({
         success: true,

@@ -1,10 +1,11 @@
 import crypto from 'crypto';
 import type { NextResponse } from 'next/server';
+import { isSessionRevoked } from './session-revocation';
 
 /**
  * Universal Centralized Role-Based Access Control (RBAC) Engine
  * Supports exactly three authenticated roles: 'admin' | 'user' | 'volunteer'
- * Enforces strict HMAC-SHA256 verification with zero header/referer bypasses.
+ * Enforces strict HMAC-SHA256 verification, zero hardcoded secrets, and session revocation.
  */
 
 export type AppRole = 'admin' | 'user' | 'volunteer';
@@ -14,17 +15,32 @@ export interface AuthUserPayload {
   email: string;
   username?: string;
   role: AppRole;
+  mfa?: boolean;
   iat: number;
   exp: number;
 }
 
-const getJwtSecret = (): string => {
-  return (
-    process.env.SUPABASE_SERVICE_ROLE_KEY ||
+export const getJwtSecret = (): string => {
+  const configured =
     process.env.JWT_SECRET ||
     process.env.ADMIN_JWT_SECRET ||
-    'kanha_foundation_super_secret_admin_signing_key_2026_secured'
-  );
+    process.env.SUPABASE_SERVICE_ROLE_KEY;
+
+  if (configured && configured.trim().length >= 16) {
+    return configured.trim();
+  }
+
+  if (process.env.NODE_ENV === 'production' && process.env.NEXT_PHASE !== 'phase-production-build') {
+    throw new Error(
+      'CRITICAL SECURITY CONFIG ERROR: Missing JWT_SECRET / ADMIN_JWT_SECRET / SUPABASE_SERVICE_ROLE_KEY.'
+    );
+  }
+
+  // Ephemeral random dev/build key — never a static literal in source code
+  if (!(globalThis as any).__kanhaEphemeralJwtSecret) {
+    (globalThis as any).__kanhaEphemeralJwtSecret = crypto.randomBytes(32).toString('hex');
+  }
+  return (globalThis as any).__kanhaEphemeralJwtSecret;
 };
 
 /**
@@ -36,6 +52,8 @@ export function generateAuthToken(
     email: string;
     username?: string;
     role: AppRole;
+    mfa?: boolean;
+    issuedAt?: number;
   },
   expiresInMs: number = 24 * 60 * 60 * 1000 // 24 hours
 ): string {
@@ -44,8 +62,9 @@ export function generateAuthToken(
     email: (user.email || '').toLowerCase().trim(),
     username: user.username || '',
     role: user.role,
-    iat: Date.now(),
-    exp: Date.now() + expiresInMs,
+    ...(user.mfa !== undefined ? { mfa: user.mfa } : {}),
+    iat: user.issuedAt || Date.now(),
+    exp: (user.issuedAt || Date.now()) + expiresInMs,
   };
 
   const payloadB64 = Buffer.from(JSON.stringify(payload)).toString('base64url');
@@ -135,14 +154,18 @@ export function verifyAuthToken(token: string | null | undefined): {
   const [payloadB64, signature] = parts;
 
   try {
-    const candidateSecrets = [
-      getJwtSecret(),
-      process.env.SUPABASE_SERVICE_ROLE_KEY,
-      process.env.JWT_SECRET,
-      process.env.ADMIN_JWT_SECRET,
-      'kanha_foundation_super_secret_admin_signing_key_2026_secured',
-      'kanha_sarthi_foundation_super_secret_rbac_signing_key_2026_secured',
-    ].filter(Boolean) as string[];
+    const candidateSecrets = Array.from(
+      new Set(
+        [
+          getJwtSecret(),
+          process.env.JWT_SECRET,
+          process.env.ADMIN_JWT_SECRET,
+          process.env.SUPABASE_SERVICE_ROLE_KEY,
+        ]
+          .map((s) => (s || '').trim())
+          .filter((s) => s.length >= 16)
+      )
+    );
 
     let signatureValid = false;
     const sigBuffer = Buffer.from(signature);
@@ -173,6 +196,7 @@ export function verifyAuthToken(token: string | null | undefined): {
       email: (parsed.email || parsed.e || '').toLowerCase().trim(),
       username: parsed.username || parsed.u || '',
       role,
+      ...(parsed.mfa !== undefined ? { mfa: Boolean(parsed.mfa) } : {}),
       iat: parsed.iat || Date.now(),
       exp: parsed.exp || 0,
     };
@@ -255,6 +279,15 @@ export async function requireAuth(
     return {
       authorized: false,
       error: verified.error || 'Invalid or expired authentication session.',
+      status: 401,
+    };
+  }
+
+  // Session Invalidation check: reject tokens issued before password/role change
+  if (verified.payload.email && (await isSessionRevoked(verified.payload.email, verified.payload.iat))) {
+    return {
+      authorized: false,
+      error: 'Your session was invalidated after a password or security update. Please sign in again.',
       status: 401,
     };
   }

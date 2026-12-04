@@ -550,6 +550,20 @@ export default function AdminPanelPage() {
   const [waApprovalMessageText, setWaApprovalMessageText] = useState("");
   const [isApprovingWithWa, setIsApprovingWithWa] = useState(false);
 
+  // Admin 2FA / MFA & Security states
+  const [adminMfaToken, setAdminMfaToken] = useState("");
+  const [adminMfaMethod, setAdminMfaMethod] = useState<"totp" | "email">("totp");
+  const [adminMfaMessage, setAdminMfaMessage] = useState("");
+  const [adminMfaOtp, setAdminMfaOtp] = useState("");
+  const [adminTotpEnabled, setAdminTotpEnabled] = useState(false);
+  const [adminEmailMfaActive, setAdminEmailMfaActive] = useState(false);
+  const [totpSetupSecret, setTotpSetupSecret] = useState("");
+  const [totpSetupUri, setTotpSetupUri] = useState("");
+  const [totpVerifyCode, setTotpVerifyCode] = useState("");
+  const [isUpdatingMfa, setIsUpdatingMfa] = useState(false);
+  const [adminNewPassword, setAdminNewPassword] = useState("");
+  const [adminConfirmNewPassword, setAdminConfirmNewPassword] = useState("");
+
   // Verify Admin session strictly via server HttpOnly cookie on mount
   useEffect(() => {
     if (isSessionExpired()) {
@@ -841,6 +855,20 @@ export default function AdminPanelPage() {
         } catch (err) {
           console.error("Error loading payment settings:", err);
         }
+      } else if (activeTab === "AdminProfile") {
+        try {
+          const mfaRes = await fetch('/api/admin/auth', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'include',
+            body: JSON.stringify({ action: 'mfa_status' }),
+          });
+          const mfaData = await mfaRes.json();
+          if (mfaData?.success) {
+            setAdminTotpEnabled(Boolean(mfaData.totpEnabled));
+            setAdminEmailMfaActive(Boolean(mfaData.emailMfaActive));
+          }
+        } catch {}
       }
     } catch (error) {
       console.error(`Error loading ${activeTab}:`, error);
@@ -862,14 +890,27 @@ export default function AdminPanelPage() {
 
     try {
       if (authMode === "signin") {
+        const payload = adminMfaToken
+          ? { action: "verify_mfa", mfaToken: adminMfaToken, otp: adminMfaOtp.trim() }
+          : { action: "signin", username: authUsername, password: authPassword };
+
         const res = await fetch('/api/admin/auth', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           credentials: 'include',
-          body: JSON.stringify({ action: "signin", username: authUsername, password: authPassword })
+          body: JSON.stringify(payload)
         });
         const data = await res.json();
+        if (data.success && data.mfaRequired && data.mfaToken) {
+          setAdminMfaToken(data.mfaToken);
+          setAdminMfaMethod(data.mfaMethod === "email" ? "email" : "totp");
+          setAdminMfaMessage(data.message || "Enter your 6-digit verification code.");
+          setAdminMfaOtp("");
+          return;
+        }
         if (data.success) {
+          setAdminMfaToken("");
+          setAdminMfaOtp("");
           const finalUsername = data.username || authUsername;
           const finalEmail = data.email || "";
           const finalAvatar = data.avatar || "";
@@ -2112,6 +2153,52 @@ export default function AdminPanelPage() {
           </div>
 
           <form onSubmit={handleAuthSubmit} className="space-y-4 text-left">
+            {authMode === "signin" && adminMfaToken ? (
+              <div className="space-y-4">
+                <div className="p-3 rounded-xl bg-emerald-950/30 border border-emerald-700/40 text-xs text-emerald-300">
+                  <p className="font-black uppercase tracking-wider text-[10px] mb-1">
+                    {adminMfaMethod === "totp" ? "🔐 Authenticator App 2FA Required" : "📧 Email Verification Code Sent"}
+                  </p>
+                  <p>{adminMfaMessage}</p>
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-zinc-400 uppercase tracking-wider mb-2">
+                    6-Digit Verification Code
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={6}
+                    required
+                    autoFocus
+                    value={adminMfaOtp}
+                    onChange={(e) => setAdminMfaOtp(e.target.value.replace(/\D/g, ""))}
+                    placeholder="000000"
+                    className="w-full px-4 py-3 bg-zinc-950 border border-zinc-800 rounded-xl text-base text-center tracking-[0.4em] font-black text-white focus:outline-none focus:ring-1 focus:ring-emerald-500 transition-all"
+                  />
+                </div>
+                {authError && <p className="text-xs text-red-400 font-medium bg-red-950/20 p-2.5 rounded-lg border border-red-900/35">{authError}</p>}
+                <button
+                  type="submit"
+                  disabled={adminMfaOtp.length < 6}
+                  className="w-full py-3 bg-[#1E4D2B] hover:bg-[#15381E] text-white text-sm font-black uppercase tracking-wider rounded-xl transition-all shadow-lg cursor-pointer disabled:opacity-50"
+                >
+                  Verify & Sign In
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAdminMfaToken("");
+                    setAdminMfaOtp("");
+                    setAuthError("");
+                  }}
+                  className="w-full py-2 text-xs font-bold text-zinc-400 hover:text-white cursor-pointer"
+                >
+                  ← Back to Password
+                </button>
+              </div>
+            ) : (
+              <>
             {/* Username for signin & signup */}
             {authMode !== "forgot" && (
               <div>
@@ -2198,6 +2285,8 @@ export default function AdminPanelPage() {
               {authMode === "signup" && "Sign Up Admin"}
               {authMode === "forgot" && "Send Recovery Link"}
             </button>
+              </>
+            )}
           </form>
 
           {/* Form Actions Footer */}
@@ -4709,6 +4798,266 @@ export default function AdminPanelPage() {
                       </button>
                     </div>
                   </form>
+                </div>
+
+                {/* Admin Security: Password Change (Revokes Old Sessions) & Two-Factor Authentication (MFA) */}
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                  {/* Password Update Card */}
+                  <div className="bg-zinc-900/40 border border-zinc-800/85 rounded-2xl p-6 space-y-4">
+                    <div>
+                      <h4 className="text-base font-bold text-white">Change Admin Password</h4>
+                      <p className="text-xs text-zinc-400 mt-1">
+                        Changing your password immediately invalidates all other active admin login sessions across devices.
+                      </p>
+                    </div>
+                    <form
+                      onSubmit={async (e) => {
+                        e.preventDefault();
+                        if (adminNewPassword.length < 8) {
+                          triggerAlert("New password must be at least 8 characters long.");
+                          return;
+                        }
+                        if (adminNewPassword !== adminConfirmNewPassword) {
+                          triggerAlert("New password and confirm password do not match.");
+                          return;
+                        }
+                        try {
+                          const res = await fetch('/api/admin/auth', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            credentials: 'include',
+                            body: JSON.stringify({
+                              action: "update",
+                              currentEmail: adminEmail,
+                              username: adminUsername,
+                              email: adminEmail,
+                              phone: adminPhone,
+                              avatar: adminAvatar,
+                              password: adminNewPassword,
+                            }),
+                          });
+                          const data = await res.json();
+                          if (data.success) {
+                            setAdminNewPassword("");
+                            setAdminConfirmNewPassword("");
+                            triggerAlert("Admin password updated & older sessions invalidated!");
+                          } else {
+                            triggerAlert(data.error || "Failed to update password.");
+                          }
+                        } catch {
+                          triggerAlert("Error updating admin password.");
+                        }
+                      }}
+                      className="space-y-3"
+                    >
+                      <div>
+                        <label className="block text-[11px] font-bold text-zinc-400 uppercase tracking-wider mb-1">
+                          New Password (min 8 chars)
+                        </label>
+                        <input
+                          type="password"
+                          required
+                          minLength={8}
+                          value={adminNewPassword}
+                          onChange={(e) => setAdminNewPassword(e.target.value)}
+                          placeholder="••••••••"
+                          className="w-full px-3.5 py-2.5 bg-zinc-950 border border-zinc-800 rounded-xl text-sm text-white focus:border-emerald-500 outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-bold text-zinc-400 uppercase tracking-wider mb-1">
+                          Confirm New Password
+                        </label>
+                        <input
+                          type="password"
+                          required
+                          minLength={8}
+                          value={adminConfirmNewPassword}
+                          onChange={(e) => setAdminConfirmNewPassword(e.target.value)}
+                          placeholder="••••••••"
+                          className="w-full px-3.5 py-2.5 bg-zinc-950 border border-zinc-800 rounded-xl text-sm text-white focus:border-emerald-500 outline-none"
+                        />
+                      </div>
+                      <button
+                        type="submit"
+                        className="px-5 py-2 bg-amber-500 hover:bg-amber-600 text-black text-xs font-black uppercase tracking-wider rounded-xl cursor-pointer"
+                      >
+                        Update Password & Revoke Old Sessions
+                      </button>
+                    </form>
+                  </div>
+
+                  {/* Admin 2FA / MFA Card */}
+                  <div className="bg-zinc-900/40 border border-zinc-800/85 rounded-2xl p-6 space-y-4">
+                    <div className="flex items-start justify-between gap-3">
+                      <div>
+                        <h4 className="text-base font-bold text-white">Two-Factor Authentication (MFA)</h4>
+                        <p className="text-xs text-zinc-400 mt-1">
+                          Protect Administrator access with Authenticator App (TOTP) or Email OTP verification on every login.
+                        </p>
+                      </div>
+                      <span
+                        className={`px-2.5 py-1 rounded-full text-[10px] font-black uppercase ${
+                          adminTotpEnabled || adminEmailMfaActive
+                            ? "bg-emerald-950/60 text-emerald-400 border border-emerald-700/40"
+                            : "bg-amber-950/50 text-amber-400 border border-amber-700/40"
+                        }`}
+                      >
+                        {adminTotpEnabled ? "TOTP Active" : adminEmailMfaActive ? "Email OTP Active" : "Setup Needed"}
+                      </span>
+                    </div>
+
+                    <div className="p-3 rounded-xl bg-zinc-950/70 border border-zinc-800 text-xs text-zinc-300 space-y-1">
+                      <p>
+                        Email OTP MFA:{" "}
+                        <strong className={adminEmailMfaActive ? "text-emerald-400" : "text-zinc-400"}>
+                          {adminEmailMfaActive ? "Active (SMTP / Resend configured)" : "Inactive (Configure SMTP/Resend env vars to enable)"}
+                        </strong>
+                      </p>
+                      <p>
+                        Authenticator App (Google Authenticator / Authy):{" "}
+                        <strong className={adminTotpEnabled ? "text-emerald-400" : "text-amber-400"}>
+                          {adminTotpEnabled ? "Enabled" : "Not Enabled"}
+                        </strong>
+                      </p>
+                    </div>
+
+                    {!adminTotpEnabled && !totpSetupSecret && (
+                      <button
+                        type="button"
+                        disabled={isUpdatingMfa}
+                        onClick={async () => {
+                          setIsUpdatingMfa(true);
+                          try {
+                            const res = await fetch('/api/admin/auth', {
+                              method: 'POST',
+                              headers: { 'Content-Type': 'application/json' },
+                              credentials: 'include',
+                              body: JSON.stringify({ action: 'setup_totp' }),
+                            });
+                            const data = await res.json();
+                            if (data.success && data.secret) {
+                              setTotpSetupSecret(data.secret);
+                              setTotpSetupUri(data.otpauthUri || '');
+                              setTotpVerifyCode('');
+                            } else {
+                              triggerAlert(data.error || "Failed to generate Authenticator key.");
+                            }
+                          } finally {
+                            setIsUpdatingMfa(false);
+                          }
+                        }}
+                        className="px-5 py-2 bg-[#1E4D2B] hover:bg-[#15381E] text-white text-xs font-black uppercase tracking-wider rounded-xl cursor-pointer disabled:opacity-50"
+                      >
+                        🔐 Enable Authenticator App 2FA
+                      </button>
+                    )}
+
+                    {totpSetupSecret && (
+                      <div className="p-4 rounded-xl bg-zinc-950 border border-emerald-800/50 space-y-3">
+                        <p className="text-xs text-emerald-300 font-bold">
+                          Add this setup key to Google Authenticator / Authy, then enter the 6-digit code below:
+                        </p>
+                        <div className="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-zinc-900 border border-zinc-800 font-mono text-xs text-amber-300 break-all">
+                          <span>{totpSetupSecret}</span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              navigator.clipboard?.writeText(totpSetupSecret);
+                              triggerAlert("Authenticator secret copied!");
+                            }}
+                            className="px-2.5 py-1 rounded bg-zinc-800 hover:bg-zinc-700 text-white text-[10px] font-sans font-bold shrink-0 cursor-pointer"
+                          >
+                            Copy Key
+                          </button>
+                        </div>
+                        {totpSetupUri && (
+                          <p className="text-[10px] text-zinc-500 break-all">URI: {totpSetupUri}</p>
+                        )}
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            maxLength={6}
+                            value={totpVerifyCode}
+                            onChange={(e) => setTotpVerifyCode(e.target.value.replace(/\D/g, ""))}
+                            placeholder="Enter 6-digit code"
+                            className="flex-1 px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-800 text-sm text-white text-center font-bold tracking-widest outline-none"
+                          />
+                          <button
+                            type="button"
+                            disabled={isUpdatingMfa || totpVerifyCode.length < 6}
+                            onClick={async () => {
+                              setIsUpdatingMfa(true);
+                              try {
+                                const res = await fetch('/api/admin/auth', {
+                                  method: 'POST',
+                                  headers: { 'Content-Type': 'application/json' },
+                                  credentials: 'include',
+                                  body: JSON.stringify({
+                                    action: 'confirm_totp',
+                                    secret: totpSetupSecret,
+                                    code: totpVerifyCode,
+                                  }),
+                                });
+                                const data = await res.json();
+                                if (data.success) {
+                                  setAdminTotpEnabled(true);
+                                  setTotpSetupSecret('');
+                                  setTotpSetupUri('');
+                                  setTotpVerifyCode('');
+                                  triggerAlert("Authenticator 2FA enabled!");
+                                } else {
+                                  triggerAlert(data.error || "Invalid authenticator code.");
+                                }
+                              } finally {
+                                setIsUpdatingMfa(false);
+                              }
+                            }}
+                            className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                          >
+                            Verify & Activate
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setTotpSetupSecret('')}
+                            className="px-3 py-2 rounded-xl border border-zinc-700 text-zinc-400 text-xs font-bold cursor-pointer"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {adminTotpEnabled && (
+                      <button
+                        type="button"
+                        disabled={isUpdatingMfa}
+                        onClick={async () => {
+                          if (!window.confirm("Disable Authenticator App 2FA for this admin account?")) return;
+                          setIsUpdatingMfa(true);
+                          try {
+                            const res = await fetch('/api/admin/auth', {
+                              method: 'POST',
+                              headers: { 'Content-Type': 'application/json' },
+                              credentials: 'include',
+                              body: JSON.stringify({ action: 'disable_totp' }),
+                            });
+                            const data = await res.json();
+                            if (data.success) {
+                              setAdminTotpEnabled(false);
+                              triggerAlert("Authenticator App 2FA disabled.");
+                            }
+                          } finally {
+                            setIsUpdatingMfa(false);
+                          }
+                        }}
+                        className="px-4 py-2 rounded-xl bg-red-950/40 hover:bg-red-900/50 border border-red-800/40 text-red-400 text-xs font-bold cursor-pointer disabled:opacity-50"
+                      >
+                        Disable Authenticator 2FA
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
             )}

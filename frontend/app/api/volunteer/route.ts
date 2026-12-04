@@ -5,9 +5,10 @@ import path from 'path';
 import { resilientDelete, resilientPost, resilientPut, syncVolunteerToHighlights, getFallbackPath } from '@/lib/db-fallback';
 import crypto from 'crypto';
 import { hashPassword, sanitizeUser, sanitizeUsers } from '@/lib/security';
-import { requireAuth } from '@/lib/rbac';
+import { requireAuth, generateAuthToken, attachAuthCookies } from '@/lib/rbac';
 import { logAuditEvent } from '@/lib/audit-logger';
 import { checkRateLimit, getClientIp } from '@/lib/rate-limiter';
+import { revokeSessionsForEmail } from '@/lib/session-revocation';
 
 // GET volunteer registrations (Protected: Admin gets all, Volunteer gets ONLY self)
 export async function GET(request: Request) {
@@ -330,6 +331,23 @@ export async function PUT(request: Request) {
           console.warn("Sync to highlights failed in volunteer update route:", e);
         }
       }
+
+      const pwdChanged = Boolean(password && password.trim());
+      if (pwdChanged || result.item.status !== 'Approved') {
+        const revokedAt = await revokeSessionsForEmail(email);
+        if (isVolunteer && pwdChanged && result.item.status === 'Approved') {
+          const freshVolToken = generateAuthToken({
+            id: result.item.id || id,
+            email: result.item.email || email,
+            username: result.item.name || name,
+            role: 'volunteer',
+            issuedAt: revokedAt + 1,
+          });
+          const res = NextResponse.json({ success: true, application: sanitizeUser(result.item) });
+          return attachAuthCookies(res, freshVolToken, 'volunteer');
+        }
+      }
+
       return NextResponse.json({ success: true, application: sanitizeUser(result.item) });
     }
 

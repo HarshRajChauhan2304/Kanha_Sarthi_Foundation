@@ -6,6 +6,7 @@ import { getResilientData, saveResilientFallback, syncVolunteerToHighlights } fr
 import crypto from 'crypto';
 import { hashPassword } from '@/lib/security';
 import { verifyAdminAuth } from '@/lib/admin-auth';
+import { revokeSessionsForEmail } from '@/lib/session-revocation';
 
 // Helper to read resilient JSON files (memory -> storage -> local disk)
 const readLocalJSON = async (filename: string): Promise<any[]> => {
@@ -28,7 +29,7 @@ const writeLocalJSON = async (filename: string, data: any[]) => {
 
 export async function GET(request: Request) {
   try {
-    const auth = verifyAdminAuth(request);
+    const auth = await verifyAdminAuth(request);
     if (!auth.authorized) {
       return NextResponse.json({ success: false, error: "Unauthorized: Administrator access required." }, { status: 401 });
     }
@@ -181,7 +182,7 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
-    const auth = verifyAdminAuth(request);
+    const auth = await verifyAdminAuth(request);
     if (!auth.authorized) {
       return NextResponse.json({ success: false, error: "Unauthorized: Administrator access required." }, { status: 401 });
     }
@@ -287,7 +288,7 @@ export async function POST(request: Request) {
 
 export async function PUT(request: Request) {
   try {
-    const auth = verifyAdminAuth(request);
+    const auth = await verifyAdminAuth(request);
     if (!auth.authorized) {
       return NextResponse.json({ success: false, error: "Unauthorized: Administrator access required." }, { status: 401 });
     }
@@ -474,6 +475,8 @@ export async function PUT(request: Request) {
       }
     }
 
+    await revokeSessionsForEmail(cleanEmail);
+
     return NextResponse.json({ success: true });
   } catch (error: any) {
     return NextResponse.json({ success: false, error: error.message }, { status: 500 });
@@ -482,7 +485,7 @@ export async function PUT(request: Request) {
 
 export async function DELETE(request: Request) {
   try {
-    const auth = verifyAdminAuth(request);
+    const auth = await verifyAdminAuth(request);
     if (!auth.authorized) {
       return NextResponse.json({ success: false, error: "Unauthorized: Administrator access required." }, { status: 401 });
     }
@@ -569,6 +572,10 @@ export async function DELETE(request: Request) {
 
     const localAdmins = (await readLocalJSON('admin_users.json')).filter(a => !isTarget(a));
     await writeLocalJSON('admin_users.json', localAdmins);
+
+    if (targetEmail) {
+      await revokeSessionsForEmail(targetEmail);
+    }
 
     return NextResponse.json({ success: true });
   } catch (error: any) {

@@ -9,6 +9,54 @@ import { sendDonationNotificationEmails } from '@/lib/email';
 
 export const dynamic = 'force-dynamic';
 
+function maskEmailAddress(rawEmail: string): string {
+  const clean = (rawEmail || '').trim();
+  const atIdx = clean.indexOf('@');
+  if (atIdx <= 1) return clean ? '***@***' : '';
+  const local = clean.slice(0, atIdx);
+  const domain = clean.slice(atIdx + 1);
+  return `${local[0]}***${local.slice(-1)}@${domain}`;
+}
+
+function maskPhoneDigits(rawPhone: string): string {
+  const digits = (rawPhone || '').replace(/\D/g, '');
+  if (!digits) return '';
+  if (digits.length <= 4) return '****';
+  return `${'*'.repeat(Math.max(4, digits.length - 4))}${digits.slice(-4)}`;
+}
+
+function sanitizeReceiptDonation(d: any, isOwnerOrAdmin: boolean) {
+  if (!d || isOwnerOrAdmin) return d;
+
+  // For unauthenticated public receipt lookups, mask sensitive donor PII
+  return {
+    id: d.id,
+    name: d.is_anonymous ? 'Anonymous Donor' : (d.printed_name || d.name || 'Supporter'),
+    email: d.email ? maskEmailAddress(d.email) : '',
+    phone: d.phone ? maskPhoneDigits(d.phone) : '',
+    amount: d.amount,
+    time: d.time,
+    donation_for: d.donation_for || 'General Support',
+    is_anonymous: !!d.is_anonymous,
+    printed_name: d.printed_name || '',
+    delivery_date: d.delivery_date || '',
+    photo_url: d.photo_url || '',
+    video_wish: d.video_wish || '',
+    instagram_id: d.instagram_id || '',
+    is_gift: !!d.is_gift,
+    gift_message: d.gift_message || '',
+    is_other_request: !!d.is_other_request,
+    other_request_text: d.other_request_text || '',
+    is_dedicated: !!d.is_dedicated,
+    dedicated_to: d.dedicated_to || '',
+    dedication_msg: d.dedication_msg || '',
+    receipt_id: d.receipt_id || '',
+    transaction_date: d.transaction_date || '',
+    payment_method: d.payment_method || '',
+    payment_status: d.payment_status || '',
+  };
+}
+
 async function recalculateStatsCards(allDonations: any[]) {
   try {
     let totalAmount = 0;
@@ -138,6 +186,10 @@ async function recalculateStatsCards(allDonations: any[]) {
 
 export async function GET(request: Request) {
   try {
+    const auth = await requireAuth(request, ['admin', 'user', 'volunteer']);
+    const isAdmin = auth.authorized && auth.user?.role === 'admin';
+    const callerEmail = auth.authorized ? (auth.user?.email || '').trim().toLowerCase() : '';
+
     const { searchParams } = new URL(request.url);
     const orderId = searchParams.get('order_id');
 
@@ -178,10 +230,15 @@ export async function GET(request: Request) {
         );
       }
 
+      const isOwnerOrAdmin = Boolean(
+        isAdmin ||
+        (callerEmail && qrDonation.email && String(qrDonation.email).trim().toLowerCase() === callerEmail)
+      );
+
       return NextResponse.json({
         success: true,
         isQrOrder: true,
-        donation: qrDonation,
+        donation: sanitizeReceiptDonation(qrDonation, isOwnerOrAdmin),
       });
     }
 
@@ -316,9 +373,14 @@ export async function GET(request: Request) {
       adminNotifyEmail: paymentSettings?.notify_admin_email,
     }).catch(() => {});
 
+    const isOwnerOrAdmin = Boolean(
+      isAdmin ||
+      (callerEmail && updatedDonation.email && String(updatedDonation.email).trim().toLowerCase() === callerEmail)
+    );
+
     return NextResponse.json({
       success: true,
-      donation: updatedDonation
+      donation: sanitizeReceiptDonation(updatedDonation, isOwnerOrAdmin)
     });
 
   } catch (error: any) {

@@ -8,6 +8,7 @@ import { hashPassword } from '@/lib/security';
 import { verifyAdminAuth } from '@/lib/admin-auth';
 import { logAuditEvent } from '@/lib/audit-logger';
 import { getClientIp } from '@/lib/rate-limiter';
+import { revokeSessionsForEmail } from '@/lib/session-revocation';
 
 // Helper to read resilient JSON files
 const readLocalJSON = async (filename: string): Promise<any[]> => {
@@ -21,7 +22,7 @@ const writeLocalJSON = async (filename: string, data: any[]) => {
 
 export async function POST(request: Request) {
   try {
-    const auth = verifyAdminAuth(request);
+    const auth = await verifyAdminAuth(request);
     if (!auth.authorized) {
       return NextResponse.json({ success: false, error: "Unauthorized: Administrator privileges required to change roles." }, { status: 401 });
     }
@@ -187,6 +188,9 @@ export async function POST(request: Request) {
     await writeLocalJSON('admin_users.json', localAdmins);
     await writeLocalJSON('volunteer_applications.json', localVols);
     await writeLocalJSON('users.json', localUsers);
+
+    // Revoke existing sessions so role change takes effect immediately
+    await revokeSessionsForEmail(cleanEmail);
 
     logAuditEvent({
       eventType: 'RBAC_ROLE_CHANGE',
