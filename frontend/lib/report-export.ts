@@ -371,32 +371,42 @@ export interface VolunteerIdCardExportData {
 
 async function loadImageElement(url?: string): Promise<HTMLImageElement | null> {
   if (!url) return null;
-  try {
-    const resolvedUrl =
-      url.startsWith('/') && typeof window !== 'undefined'
-        ? `${window.location.origin}${url}`
-        : url;
+  const resolvedUrl =
+    url.startsWith('/') && typeof window !== 'undefined'
+      ? `${window.location.origin}${url}`
+      : url;
 
-    return await new Promise<HTMLImageElement | null>((resolve) => {
+  const loadFromSrc = (src: string, useCors: boolean) =>
+    new Promise<HTMLImageElement | null>((resolve) => {
       const img = new Image();
-      img.crossOrigin = 'anonymous';
+      if (useCors) img.crossOrigin = 'anonymous';
       const timeout = setTimeout(() => resolve(null), 6000);
-
       img.onload = () => {
         clearTimeout(timeout);
         resolve(img);
       };
-
       img.onerror = () => {
         clearTimeout(timeout);
         resolve(null);
       };
-
-      img.src = resolvedUrl;
+      img.src = src;
     });
-  } catch {
-    return null;
-  }
+
+  // 1. Try fetch -> blob URL first (bypasses Chrome CORS cache mismatch with plain <img> tags)
+  try {
+    const res = await fetch(resolvedUrl, { cache: 'no-store' });
+    if (res.ok) {
+      const blob = await res.blob();
+      const objUrl = URL.createObjectURL(blob);
+      const blobImg = await loadFromSrc(objUrl, false);
+      if (blobImg) return blobImg;
+    }
+  } catch {}
+
+  // 2. Fallback to direct CORS image load (then plain no-cors only if needed)
+  const corsImg = await loadFromSrc(resolvedUrl, true);
+  if (corsImg) return corsImg;
+  return null;
 }
 
 function renderLogoRectDataUrl(img: HTMLImageElement | null): { dataUrl: string; aspect: number } | null {
@@ -462,8 +472,8 @@ function renderFramedVolunteerPhotoDataUrl(
     ctx.arc(cx, cy, 255, Math.PI * 0.5, Math.PI, false); // bottom-left
     ctx.stroke();
 
-    // 3. Circular photo clip (enlarged inner circle inside ring frame)
-    const photoR = 222;
+    // 3. Circular photo clip (strictly inside grey radius 228 so both slate & gold arcs show clearly)
+    const photoR = 212;
     ctx.save();
     ctx.beginPath();
     ctx.arc(cx, cy, photoR, 0, Math.PI * 2);
@@ -639,7 +649,7 @@ export async function exportVolunteerIdCardPDF(data: VolunteerIdCardExportData):
     doc.text(taglineText, cardWidth / 2, taglineY, { align: 'center', maxWidth: cardWidth - 8 });
   }
 
-  // Step 3: Dynamic Green Belt (width & height scale cleanly to text)
+  // Step 3: Dynamic Green Belt with Ribbon Notched Ends (matches Live Preview)
   const beltY = taglineText ? taglineY + 1.0 : logoBottomY + 0.9;
   const ribbonText = stripNonAsciiForPdf(
     data.ribbon_text !== undefined ? data.ribbon_text : 'IDENTITY CARD'
@@ -651,20 +661,26 @@ export async function exportVolunteerIdCardPDF(data: VolunteerIdCardExportData):
     const maxTextW = cardWidth - 11;
     const ribbonLines: string[] = doc.splitTextToSize(ribbonText, maxTextW);
     const widestLineW = ribbonLines.reduce((m, line) => Math.max(m, doc.getTextWidth(line)), 0);
-    const beltW = Math.min(cardWidth - 5, Math.max(30, widestLineW + 9));
-    beltH = Math.max(3.3, ribbonLines.length * 2.4 + 1.0);
+    const beltW = Math.min(cardWidth - 5, Math.max(32, widestLineW + 10));
+    beltH = Math.max(3.4, ribbonLines.length * 2.4 + 1.0);
     const beltX = (cardWidth - beltW) / 2;
+    const notch = 1.4;
 
     doc.setFillColor(30, 77, 43);
     doc.rect(beltX, beltY, beltW, beltH, 'F');
+    // Left & right inward white ribbon notches
+    doc.setFillColor(255, 255, 255);
+    doc.triangle(beltX, beltY, beltX + notch, beltY + beltH / 2, beltX, beltY + beltH, 'F');
+    doc.triangle(beltX + beltW, beltY, beltX + beltW - notch, beltY + beltH / 2, beltX + beltW, beltY + beltH, 'F');
+
     doc.setTextColor(253, 230, 138);
     ribbonLines.forEach((line, idx) => {
-      doc.text(line, cardWidth / 2, beltY + 2.25 + idx * 2.4, { align: 'center' });
+      doc.text(line, cardWidth / 2, beltY + 2.3 + idx * 2.4, { align: 'center' });
     });
   }
 
-  // 2. ENLARGED CIRCULAR PHOTO WITH STAGGERED TWO-TONE RING ARCS
-  const ringSize = 29;
+  // 2. ENLARGED CIRCULAR PHOTO WITH STAGGERED TWO-TONE RING ARCS (same 29mm proportion as preview)
+  const ringSize = 29.5;
   const ringX = (cardWidth - ringSize) / 2;
   const ringY = beltY + (ribbonText ? beltH + 1.2 : 1.5);
   if (framedPhotoDataUrl) {

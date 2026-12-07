@@ -1495,19 +1495,28 @@ export default function VolunteerProfilePage() {
                   size: 54mm 85.6mm;
                   margin: 0;
                 }
+                html, body {
+                  margin: 0 !important;
+                  padding: 0 !important;
+                  -webkit-print-color-adjust: exact !important;
+                  print-color-adjust: exact !important;
+                }
                 body * {
                   visibility: hidden;
                 }
                 #volunteer-own-id-card-print, #volunteer-own-id-card-print * {
                   visibility: visible;
+                  -webkit-print-color-adjust: exact !important;
+                  print-color-adjust: exact !important;
                 }
                 #volunteer-own-id-card-print {
                   position: fixed;
                   left: 0;
                   top: 0;
-                  width: 54mm !important;
-                  height: 85.6mm !important;
-                  min-height: 85.6mm !important;
+                  width: 264px !important;
+                  height: 418px !important;
+                  transform: scale(0.7727);
+                  transform-origin: top left;
                   margin: 0 !important;
                   border-radius: 0 !important;
                   z-index: 99999;

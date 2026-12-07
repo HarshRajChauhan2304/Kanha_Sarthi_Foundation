@@ -59,8 +59,12 @@ export default function VolunteerIdCard({
   return (
     <div
       id={printId}
-      className="w-[264px] min-h-[418px] max-w-full mx-auto rounded-[14px] overflow-hidden bg-white text-gray-900 shadow-2xl border border-gray-300 relative select-none flex flex-col justify-between"
-      style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', sans-serif" }}
+      className="w-[264px] h-[418px] max-w-full mx-auto rounded-[14px] overflow-hidden bg-white text-gray-900 shadow-2xl border border-gray-300 relative select-none flex flex-col justify-between"
+      style={{
+        fontFamily: "system-ui, -apple-system, 'Segoe UI', sans-serif",
+        WebkitPrintColorAdjust: "exact",
+        printColorAdjust: "exact",
+      }}
     >
       {/* Curved Golden-Amber Left & Right Edge Accents (below top logo) */}
       <svg
@@ -70,17 +74,17 @@ export default function VolunteerIdCard({
         aria-hidden="true"
       >
         <path
-          d="M 0,98 Q 11,248 0,400 L 0,98 Z"
+          d="M 0,94 Q 11,246 0,400 L 0,94 Z"
           fill="#F59E0B"
           opacity="0.9"
         />
         <path
-          d="M 264,86 Q 249,248 264,410 L 264,86 Z"
+          d="M 264,84 Q 249,246 264,410 L 264,84 Z"
           fill="#F59E0B"
           opacity="0.95"
         />
         <path
-          d="M 263,98 Q 251,248 263,398"
+          d="M 263,94 Q 251,246 263,398"
           fill="none"
           stroke="#1E4D2B"
           strokeWidth="1.2"
@@ -118,7 +122,7 @@ export default function VolunteerIdCard({
               <img
                 src={logoSrc}
                 alt="Kanha Sarthi Foundation Logo"
-                className="w-full h-auto max-h-[70px] object-contain block opacity-88 brightness-105 contrast-90"
+                className="w-full h-auto max-h-[68px] object-contain block opacity-88 brightness-105 contrast-90"
               />
             </div>
           )}
@@ -136,6 +140,8 @@ export default function VolunteerIdCard({
               className="mt-0.5 inline-flex items-center justify-center w-auto min-w-[60%] max-w-[96%] px-4 py-0.5 bg-[#1E4D2B] text-[#FDE68A] text-[8.5px] font-black uppercase tracking-[0.16em] leading-snug text-center whitespace-normal break-words shadow-xs"
               style={{
                 clipPath: "polygon(0 0, 100% 0, calc(100% - 6px) 50%, 100% 100%, 0 100%, 6px 50%)",
+                WebkitPrintColorAdjust: "exact",
+                printColorAdjust: "exact",
               }}
             >
               {ribbonText}
@@ -144,38 +150,39 @@ export default function VolunteerIdCard({
         </div>
       </div>
 
-      {/* Middle Section: Larger Photo Circle + Bold Member Details */}
-      <div className="relative z-10 px-3 flex flex-col items-center text-center my-auto py-1">
-        {/* Enlarged Circular Photo with Staggered Two-Tone Ring Arcs */}
-        <div className="relative mb-1.5 h-[146px] w-[146px] flex items-center justify-center">
+      {/* Middle Section: Larger Photo Circle (with visible slate & gold arcs) + Bold Member Details */}
+      <div className="relative z-10 px-3 flex flex-col items-center text-center my-auto py-0.5">
+        <div className="relative mb-1.5 h-[148px] w-[148px] flex items-center justify-center">
           <svg
             viewBox="0 0 200 200"
-            className="absolute inset-0 w-full h-full pointer-events-none"
+            className="absolute inset-0 w-full h-full pointer-events-none z-20"
             aria-hidden="true"
           >
+            {/* Slate grey quarter-arcs (top-left & bottom-right) */}
             <path
-              d="M 100 22 A 78 78 0 0 0 22 100"
+              d="M 100 24 A 76 76 0 0 0 24 100"
               fill="none"
               stroke="#4B5563"
               strokeWidth="4.5"
               strokeLinecap="butt"
             />
             <path
-              d="M 178 100 A 78 78 0 0 1 100 178"
+              d="M 176 100 A 76 76 0 0 1 100 176"
               fill="none"
               stroke="#4B5563"
               strokeWidth="4.5"
               strokeLinecap="butt"
             />
+            {/* Thick golden-amber staggered quarter-arcs (top-right & bottom-left) */}
             <path
-              d="M 100 13 A 87 87 0 0 1 187 100"
+              d="M 100 14 A 86 86 0 0 1 186 100"
               fill="none"
               stroke="#F59E0B"
               strokeWidth="15"
               strokeLinecap="butt"
             />
             <path
-              d="M 13 100 A 87 87 0 0 0 100 187"
+              d="M 14 100 A 86 86 0 0 0 100 186"
               fill="none"
               stroke="#F59E0B"
               strokeWidth="15"
@@ -183,7 +190,8 @@ export default function VolunteerIdCard({
             />
           </svg>
 
-          <div className="h-[120px] w-[120px] rounded-full overflow-hidden bg-gray-100 border-2 border-white shadow-inner flex items-center justify-center relative z-10">
+          {/* Inner Photo Circle sized strictly inside radius 76 so both arcs remain 100% visible */}
+          <div className="h-[108px] w-[108px] rounded-full overflow-hidden bg-gray-100 border-2 border-white shadow-inner flex items-center justify-center relative z-10">
             {data.photo ? (
               <img
                 src={data.photo}
