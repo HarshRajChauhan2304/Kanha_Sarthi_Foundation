@@ -1995,8 +1995,14 @@ export default function AdminPanelPage() {
       logo: existing?.logo || "/kanha_id_logo.jpg",
       org_title: existing?.org_title ?? "",
       org_subtitle: existing?.org_subtitle ?? "",
-      ribbon_text: existing?.ribbon_text ?? "IDENTITY CARD",
-      tagline_text: existing?.tagline_text ?? "Section 8 Registered NGO",
+      ribbon_text:
+        existing?.ribbon_text && existing.ribbon_text !== "VOLUNTEER IDENTITY CARD"
+          ? existing.ribbon_text
+          : "IDENTITY CARD",
+      tagline_text:
+        existing?.tagline_text && existing.tagline_text !== "Registered Section 8 NGO • Serving Humanity"
+          ? existing.tagline_text
+          : "Section 8 Registered NGO",
       ngo_address: existing?.ngo_address || "G 96, Block G, Gamma 2, Greater Noida, U.P., India",
       ngo_email: existing?.ngo_email || "kanhasarthifoundation223@gmail.com",
       website: existing?.website || "kanhafoundation.org",

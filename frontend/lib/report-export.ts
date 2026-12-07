@@ -512,19 +512,19 @@ function renderCurvedSideDecorDataUrl(widthPx = 680, heightPx = 1100): string | 
     ctx.fillStyle = '#FFFFFF';
     ctx.fillRect(0, 0, widthPx, heightPx);
 
-    // Left curved golden edge strip
+    // Left curved golden edge strip (starts below top full-width logo)
     ctx.fillStyle = 'rgba(245, 158, 11, 0.9)';
     ctx.beginPath();
-    ctx.moveTo(0, heightPx * 0.2);
-    ctx.quadraticCurveTo(32, heightPx * 0.5, 0, heightPx * 0.8);
+    ctx.moveTo(0, heightPx * 0.27);
+    ctx.quadraticCurveTo(30, heightPx * 0.6, 0, heightPx * 0.93);
     ctx.closePath();
     ctx.fill();
 
-    // Right prominent curved golden edge strip
+    // Right prominent curved golden edge strip (starts below top full-width logo)
     ctx.fillStyle = 'rgba(245, 158, 11, 0.95)';
     ctx.beginPath();
-    ctx.moveTo(widthPx, heightPx * 0.06);
-    ctx.quadraticCurveTo(widthPx - 40, heightPx * 0.5, widthPx, heightPx * 0.94);
+    ctx.moveTo(widthPx, heightPx * 0.23);
+    ctx.quadraticCurveTo(widthPx - 38, heightPx * 0.6, widthPx, heightPx * 0.97);
     ctx.closePath();
     ctx.fill();
 
@@ -532,8 +532,8 @@ function renderCurvedSideDecorDataUrl(widthPx = 680, heightPx = 1100): string | 
     ctx.strokeStyle = 'rgba(30, 77, 43, 0.65)';
     ctx.lineWidth = 3;
     ctx.beginPath();
-    ctx.moveTo(widthPx - 2, heightPx * 0.1);
-    ctx.quadraticCurveTo(widthPx - 34, heightPx * 0.5, widthPx - 2, heightPx * 0.9);
+    ctx.moveTo(widthPx - 2, heightPx * 0.25);
+    ctx.quadraticCurveTo(widthPx - 32, heightPx * 0.6, widthPx - 2, heightPx * 0.95);
     ctx.stroke();
 
     return canvas.toDataURL('image/png');
@@ -544,7 +544,7 @@ function renderCurvedSideDecorDataUrl(widthPx = 680, heightPx = 1100): string | 
 
 export async function exportVolunteerIdCardPDF(data: VolunteerIdCardExportData): Promise<void> {
   const cardWidth = 96;
-  const cardHeight = 156;
+  const cardHeight = 164;
   const doc = new jsPDF({
     orientation: 'portrait',
     unit: 'mm',
@@ -556,7 +556,7 @@ export async function exportVolunteerIdCardPDF(data: VolunteerIdCardExportData):
     loadImageElement(data.photo),
   ]);
 
-  const bgDataUrl = renderCurvedSideDecorDataUrl(680, 1105);
+  const bgDataUrl = renderCurvedSideDecorDataUrl(680, 1160);
   const logoResult = renderLogoRectDataUrl(logoImg);
   const framedPhotoDataUrl = renderFramedVolunteerPhotoDataUrl(photoImg, data.name);
 
@@ -573,76 +573,85 @@ export async function exportVolunteerIdCardPDF(data: VolunteerIdCardExportData):
   doc.setLineWidth(0.4);
   doc.rect(0.5, 0.5, cardWidth - 1, cardHeight - 1);
 
-  // 1. TOP HEADER: RECTANGLE LOGO -> SECTION 8 REGISTERED NGO -> GREEN BELT IDENTITY CARD
+  // 1. TOP FULL-WIDTH RECTANGLE LOGO -> SECTION 8 REGISTERED NGO -> GREEN BELT IDENTITY CARD
   const hasCustomHeaderText = Boolean(
     (data.org_title && data.org_title.trim()) ||
       (data.org_subtitle && data.org_subtitle.trim())
   );
 
+  let logoBottomY = 33.5;
+
   if (hasCustomHeaderText) {
     if (logoResult) {
-      const boxH = 13.5;
-      const boxW = Math.min(30, boxH * logoResult.aspect);
-      doc.addImage(logoResult.dataUrl, 'PNG', 10, 4.2, boxW, boxH);
+      const boxH = 14;
+      const boxW = Math.min(34, boxH * logoResult.aspect);
+      doc.addImage(logoResult.dataUrl, 'PNG', 8, 4.5, boxW, boxH);
     }
-    const textX = logoResult ? Math.min(44, 12 + Math.min(30, 13.5 * logoResult.aspect)) : 14;
+    const textX = logoResult ? Math.min(46, 10 + Math.min(34, 14 * logoResult.aspect)) : 14;
     if (data.org_title) {
       doc.setTextColor(30, 77, 43);
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(12);
-      doc.text(stripNonAsciiForPdf(data.org_title), textX, 9.8, { maxWidth: cardWidth - textX - 8 });
+      doc.text(stripNonAsciiForPdf(data.org_title), textX, 10.2, { maxWidth: cardWidth - textX - 8 });
     }
     if (data.org_subtitle) {
       doc.setTextColor(55, 65, 81);
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(7.5);
-      doc.text(stripNonAsciiForPdf(data.org_subtitle), textX, 14.4, { maxWidth: cardWidth - textX - 8 });
+      doc.text(stripNonAsciiForPdf(data.org_subtitle), textX, 14.8, { maxWidth: cardWidth - textX - 8 });
     }
+    logoBottomY = 20.5;
   } else if (logoResult) {
-    const maxW = 80;
-    const maxH = 18.5;
-    let drawW = maxH * logoResult.aspect;
-    let drawH = maxH;
-    if (drawW > maxW) {
-      drawW = maxW;
-      drawH = maxW / logoResult.aspect;
+    // Full edge-to-edge width (94mm out of 96mm) with zero side whitespace
+    const maxW = cardWidth - 2;
+    const maxH = 34;
+    let drawW = maxW;
+    let drawH = maxW / logoResult.aspect;
+    if (drawH > maxH) {
+      drawH = maxH;
+      drawW = maxH * logoResult.aspect;
     }
-    doc.addImage(logoResult.dataUrl, 'PNG', (cardWidth - drawW) / 2, 3.0 + (maxH - drawH) / 2, drawW, drawH);
+    const logoY = 2.0;
+    doc.addImage(logoResult.dataUrl, 'PNG', (cardWidth - drawW) / 2, logoY, drawW, drawH);
+    logoBottomY = logoY + drawH;
   } else {
     doc.setTextColor(30, 77, 43);
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(12.5);
-    doc.text('KANHA SARTHI FOUNDATION', cardWidth / 2, 12.5, { align: 'center' });
+    doc.setFontSize(13);
+    doc.text('KANHA SARTHI FOUNDATION', cardWidth / 2, 16, { align: 'center' });
+    logoBottomY = 22;
   }
 
-  // Step 2: Section 8 Registered NGO (above green belt)
+  // Step 2: Section 8 Registered NGO (directly below logo)
+  const taglineY = logoBottomY + 3.2;
   const taglineText = stripNonAsciiForPdf(
     data.tagline_text !== undefined ? data.tagline_text : 'Section 8 Registered NGO'
   );
   if (taglineText) {
     doc.setTextColor(55, 65, 81);
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(7.4);
-    doc.text(taglineText, cardWidth / 2, 24.8, { align: 'center', maxWidth: cardWidth - 16 });
+    doc.setFontSize(7.5);
+    doc.text(taglineText, cardWidth / 2, taglineY, { align: 'center', maxWidth: cardWidth - 14 });
   }
 
   // Step 3: Green belt with IDENTITY CARD
+  const beltY = taglineText ? taglineY + 2.2 : logoBottomY + 2.0;
   const ribbonText = stripNonAsciiForPdf(
     data.ribbon_text !== undefined ? data.ribbon_text : 'IDENTITY CARD'
   ).toUpperCase();
   if (ribbonText) {
     doc.setFillColor(30, 77, 43);
-    doc.rect(8, 27.2, cardWidth - 16, 5.4, 'F');
+    doc.rect(6, beltY, cardWidth - 12, 5.4, 'F');
     doc.setTextColor(253, 230, 138);
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(7.6);
-    doc.text(ribbonText, cardWidth / 2, 30.9, { align: 'center', maxWidth: cardWidth - 20 });
+    doc.text(ribbonText, cardWidth / 2, beltY + 3.7, { align: 'center', maxWidth: cardWidth - 16 });
   }
 
   // 2. CIRCULAR PHOTO WITH STAGGERED TWO-TONE RING ARCS
-  const ringSize = 48;
+  const ringSize = 46;
   const ringX = (cardWidth - ringSize) / 2;
-  const ringY = 36;
+  const ringY = beltY + (ribbonText ? 8.0 : 4.0);
   if (framedPhotoDataUrl) {
     doc.addImage(framedPhotoDataUrl, 'PNG', ringX, ringY, ringSize, ringSize);
   }
@@ -651,30 +660,31 @@ export async function exportVolunteerIdCardPDF(data: VolunteerIdCardExportData):
   const cardIdText = stripNonAsciiForPdf(data.card_id || 'KSF-001').toUpperCase();
   const cleanName = stripNonAsciiForPdf(data.name || 'MEMBER NAME').toUpperCase();
   const cleanRole = stripNonAsciiForPdf(data.role || 'VOLUNTEER').toUpperCase();
+  const detailsStartY = ringY + ringSize + 6.5;
 
   doc.setTextColor(17, 24, 39);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(12);
-  doc.text(cleanName, cardWidth / 2, 92, { align: 'center', maxWidth: 80 });
+  doc.text(cleanName, cardWidth / 2, detailsStartY, { align: 'center', maxWidth: 80 });
 
   if (cardIdText) {
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(10);
-    doc.text(cardIdText, cardWidth / 2, 98.2, { align: 'center' });
+    doc.setFontSize(9.8);
+    doc.text(cardIdText, cardWidth / 2, detailsStartY + 5.8, { align: 'center' });
   }
 
   if (cleanRole) {
     doc.setTextColor(30, 77, 43);
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(10);
-    doc.text(cleanRole, cardWidth / 2, 104.4, { align: 'center' });
+    doc.setFontSize(9.8);
+    doc.text(cleanRole, cardWidth / 2, detailsStartY + 11.4, { align: 'center' });
   }
 
   if (data.phone) {
     doc.setTextColor(31, 41, 55);
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(8.2);
-    doc.text(stripNonAsciiForPdf(data.phone), cardWidth / 2, 111.2, {
+    doc.text(stripNonAsciiForPdf(data.phone), cardWidth / 2, detailsStartY + 17.5, {
       align: 'center',
       maxWidth: 80,
     });
@@ -685,39 +695,39 @@ export async function exportVolunteerIdCardPDF(data: VolunteerIdCardExportData):
     doc.setFontSize(7.6);
     doc.setTextColor(55, 65, 81);
     const volAddrLines = doc.splitTextToSize(stripNonAsciiForPdf(data.address), 76);
-    doc.text(volAddrLines.slice(0, 2), cardWidth / 2, 116.8, { align: 'center' });
+    doc.text(volAddrLines.slice(0, 2), cardWidth / 2, detailsStartY + 22.8, { align: 'center' });
   }
 
-  // 4. BOTTOM NGO FOOTER: ADDRESS, EMAIL ID, WEBSITE LINK ON SEPARATE LINES (NO PREFIX LABELS)
+  // 4. BOTTOM NGO FOOTER: ADDRESS -> NEXT LINE EMAIL ID -> NEXT LINE WEBSITE LINK
   doc.setDrawColor(229, 231, 235);
   doc.setLineWidth(0.3);
-  doc.line(9, 129.5, cardWidth - 9, 129.5);
+  doc.line(9, 137.5, cardWidth - 9, 137.5);
 
   if (data.ngo_address) {
     doc.setTextColor(31, 41, 55);
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(6.8);
-    const ngoAddrLines = doc.splitTextToSize(stripNonAsciiForPdf(data.ngo_address), 76);
-    doc.text(ngoAddrLines.slice(0, 2), cardWidth / 2, 134.8, { align: 'center' });
+    const ngoAddrLines = doc.splitTextToSize(stripNonAsciiForPdf(data.ngo_address), 78);
+    doc.text(ngoAddrLines.slice(0, 2), cardWidth / 2, 142.5, { align: 'center' });
   }
 
   if (data.ngo_email) {
     doc.setFont('helvetica', 'normal');
-    doc.setFontSize(6.6);
+    doc.setFontSize(6.8);
     doc.setTextColor(55, 65, 81);
-    doc.text(stripNonAsciiForPdf(data.ngo_email), cardWidth / 2, 144.2, {
+    doc.text(stripNonAsciiForPdf(data.ngo_email), cardWidth / 2, 152, {
       align: 'center',
-      maxWidth: 80,
+      maxWidth: 82,
     });
   }
 
   if (data.website) {
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(7);
+    doc.setFontSize(7.2);
     doc.setTextColor(30, 77, 43);
-    doc.text(stripNonAsciiForPdf(data.website), cardWidth / 2, 149.8, {
+    doc.text(stripNonAsciiForPdf(data.website), cardWidth / 2, 157.8, {
       align: 'center',
-      maxWidth: 80,
+      maxWidth: 82,
     });
   }
 
