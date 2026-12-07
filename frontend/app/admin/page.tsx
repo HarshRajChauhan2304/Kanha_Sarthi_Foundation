@@ -3,7 +3,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { createSession, clearAllSessions, isSessionExpired, verifyServerSession } from '@/lib/session';
 import causesDataFallback from '@/data/causes.json';
-import { exportDonationsPDF, exportDonationsDOC } from '@/lib/report-export';
+import { exportDonationsPDF } from '@/lib/report-export';
 
 // Models
 interface Cause {
@@ -596,7 +596,7 @@ export default function AdminPanelPage() {
     return () => { active = false; };
   }, []);
 
-  const handleExportDonationsReport = (format: "pdf" | "doc") => {
+  const handleExportDonationsReport = () => {
     const list = donations.filter((d) => {
       const dDate = d.created_at ? new Date(d.created_at) : new Date();
       if (reportFilterType === "date") {
@@ -623,11 +623,7 @@ export default function AdminPanelPage() {
         ? `Period: ${reportStartDate || "All"} to ${reportEndDate || "Today"}`
         : `Month: ${new Date(2020, parseInt(reportMonth, 10) - 1).toLocaleString("default", { month: "long" })} ${reportYear}`;
 
-    if (format === "pdf") {
-      exportDonationsPDF(list, scope);
-    } else {
-      exportDonationsDOC(list, scope);
-    }
+    exportDonationsPDF(list, scope);
   };
 
   // Fetch Helper
@@ -3056,17 +3052,10 @@ export default function AdminPanelPage() {
                       </button>
                       <button
                         type="button"
-                        onClick={() => handleExportDonationsReport("pdf")}
+                        onClick={handleExportDonationsReport}
                         className="flex-1 min-w-[150px] py-3 px-4 bg-red-650 hover:bg-red-700 text-white text-xs font-black uppercase tracking-wider rounded-xl transition-all cursor-pointer text-center flex justify-center items-center gap-2 shadow-sm"
                       >
                         <span>📄 Download PDF</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleExportDonationsReport("doc")}
-                        className="flex-1 min-w-[150px] py-3 px-4 bg-blue-600 hover:bg-blue-700 text-white text-xs font-black uppercase tracking-wider rounded-xl transition-all cursor-pointer text-center flex justify-center items-center gap-2 shadow-sm"
-                      >
-                        <span>📝 Download DOC</span>
                       </button>
                       <a
                         href="/admin/donations"
@@ -7990,17 +7979,10 @@ export default function AdminPanelPage() {
                 <div className="flex flex-wrap gap-2">
                   <button
                     type="button"
-                    onClick={() => handleExportDonationsReport("pdf")}
+                    onClick={handleExportDonationsReport}
                     className="px-4 py-2 bg-red-650 hover:bg-red-700 text-white text-xs font-black uppercase tracking-wider rounded-xl cursor-pointer"
                   >
                     📄 Download PDF
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleExportDonationsReport("doc")}
-                    className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-black uppercase tracking-wider rounded-xl cursor-pointer"
-                  >
-                    📝 Download DOC
                   </button>
                   <button
                     onClick={() => window.print()}

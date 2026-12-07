@@ -7,9 +7,7 @@ import fallbackCauses from "@/data/causes.json";
 import { verifyServerSession } from "@/lib/session";
 import {
   exportBeneficiariesPDF,
-  exportBeneficiariesDOC,
   exportSingleBeneficiaryPDF,
-  exportSingleBeneficiaryDOC,
 } from "@/lib/report-export";
 
 export type CauseType = "women_care" | "birthday" | "studykit" | "food" | "other";
@@ -889,36 +887,20 @@ export default function AdminBeneficiariesPage() {
               <span>+ Add Beneficiary</span>
             </button>
             {!isVolunteer && (
-              <>
-                <button
-                  type="button"
-                  disabled={filteredBeneficiaries.length === 0}
-                  onClick={() =>
-                    exportBeneficiariesPDF(
-                      filteredBeneficiaries,
-                      `Cause: ${activeTabFilter} | Status: ${verificationFilter}`
-                    )
-                  }
-                  className="px-4 py-2.5 bg-red-650 hover:bg-red-700 disabled:opacity-40 text-white font-bold text-xs rounded-xl shadow transition-all cursor-pointer flex items-center gap-1.5"
-                  title="Admin-only: Download Beneficiaries Registry as PDF"
-                >
-                  <span>📄 Download PDF</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={filteredBeneficiaries.length === 0}
-                  onClick={() =>
-                    exportBeneficiariesDOC(
-                      filteredBeneficiaries,
-                      `Cause: ${activeTabFilter} | Status: ${verificationFilter}`
-                    )
-                  }
-                  className="px-4 py-2.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-40 text-white font-bold text-xs rounded-xl shadow transition-all cursor-pointer flex items-center gap-1.5"
-                  title="Admin-only: Download Beneficiaries Registry as Word (.doc)"
-                >
-                  <span>📝 Download DOC</span>
-                </button>
-              </>
+              <button
+                type="button"
+                disabled={filteredBeneficiaries.length === 0}
+                onClick={() =>
+                  exportBeneficiariesPDF(
+                    filteredBeneficiaries,
+                    `Cause: ${activeTabFilter} | Status: ${verificationFilter}`
+                  )
+                }
+                className="px-4 py-2.5 bg-red-650 hover:bg-red-700 disabled:opacity-40 text-white font-bold text-xs rounded-xl shadow transition-all cursor-pointer flex items-center gap-1.5"
+                title="Admin-only: Download Beneficiaries Registry as PDF"
+              >
+                <span>📄 Download PDF</span>
+              </button>
             )}
           </div>
         </div>
@@ -1606,13 +1588,6 @@ export default function AdminBeneficiariesPage() {
                             className="px-4 py-2 bg-red-650 hover:bg-red-700 text-white text-xs font-bold rounded-xl cursor-pointer transition-colors flex items-center gap-1.5"
                           >
                             <span>📄 Download Profile PDF</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => exportSingleBeneficiaryDOC(viewing)}
-                            className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-xl cursor-pointer transition-colors flex items-center gap-1.5"
-                          >
-                            <span>📝 Download Profile DOC</span>
                           </button>
                         </div>
                       )}
