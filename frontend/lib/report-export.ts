@@ -410,7 +410,12 @@ function renderLogoRectDataUrl(img: HTMLImageElement | null): { dataUrl: string;
     canvas.height = Math.max(1, Math.round(img.height * scale));
     const ctx = canvas.getContext('2d');
     if (!ctx) return null;
+    // Slightly soften heavy dark strokes so logo appears cleaner / less bold
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.globalAlpha = 0.85;
     ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    ctx.globalAlpha = 1;
     return {
       dataUrl: canvas.toDataURL('image/png'),
       aspect: img.width / img.height,
@@ -634,24 +639,34 @@ export async function exportVolunteerIdCardPDF(data: VolunteerIdCardExportData):
     doc.text(taglineText, cardWidth / 2, taglineY, { align: 'center', maxWidth: cardWidth - 14 });
   }
 
-  // Step 3: Green belt with IDENTITY CARD
+  // Step 3: Dynamic Green belt whose width & height grow automatically with text
   const beltY = taglineText ? taglineY + 1.8 : logoBottomY + 1.5;
   const ribbonText = stripNonAsciiForPdf(
     data.ribbon_text !== undefined ? data.ribbon_text : 'IDENTITY CARD'
   ).toUpperCase();
+  let beltH = 0;
   if (ribbonText) {
-    doc.setFillColor(30, 77, 43);
-    doc.rect(6, beltY, cardWidth - 12, 4.8, 'F');
-    doc.setTextColor(253, 230, 138);
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(7.3);
-    doc.text(ribbonText, cardWidth / 2, beltY + 3.3, { align: 'center', maxWidth: cardWidth - 16 });
+    const maxTextW = cardWidth - 18;
+    const ribbonLines: string[] = doc.splitTextToSize(ribbonText, maxTextW);
+    const widestLineW = ribbonLines.reduce((m, line) => Math.max(m, doc.getTextWidth(line)), 0);
+    const beltW = Math.min(cardWidth - 8, Math.max(48, widestLineW + 14));
+    beltH = Math.max(5.0, ribbonLines.length * 3.5 + 1.8);
+    const beltX = (cardWidth - beltW) / 2;
+
+    doc.setFillColor(30, 77, 43);
+    doc.rect(beltX, beltY, beltW, beltH, 'F');
+    doc.setTextColor(253, 230, 138);
+    ribbonLines.forEach((line, idx) => {
+      doc.text(line, cardWidth / 2, beltY + 3.4 + idx * 3.5, { align: 'center' });
+    });
   }
 
   // 2. CIRCULAR PHOTO WITH STAGGERED TWO-TONE RING ARCS (COMPACT SIZE)
   const ringSize = 39;
   const ringX = (cardWidth - ringSize) / 2;
-  const ringY = beltY + (ribbonText ? 6.5 : 3.0);
+  const ringY = beltY + (ribbonText ? beltH + 2.0 : 3.0);
   if (framedPhotoDataUrl) {
     doc.addImage(framedPhotoDataUrl, 'PNG', ringX, ringY, ringSize, ringSize);
   }

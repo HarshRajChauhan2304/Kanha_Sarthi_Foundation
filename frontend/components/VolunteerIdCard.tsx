@@ -85,7 +85,7 @@ export default function VolunteerIdCard({
         />
       </svg>
 
-      {/* 1. TOP FULL-WIDTH RECTANGLE LOGO (ZERO TOP/BOTTOM/SIDE SPACE) */}
+      {/* 1. TOP FULL-WIDTH RECTANGLE LOGO (SOFTER WEIGHT / LESS BOLD) */}
       <div className="relative z-10 w-full bg-white pt-1 px-1">
         {hasCustomHeaderText ? (
           <div className="flex items-center justify-center gap-2 w-full px-2 py-0.5">
@@ -93,17 +93,17 @@ export default function VolunteerIdCard({
               <img
                 src={logoSrc}
                 alt="Kanha Sarthi Foundation Logo"
-                className="h-full w-auto object-contain"
+                className="h-full w-auto object-contain opacity-88 brightness-105 contrast-90"
               />
             </div>
             <div className="text-left leading-tight">
               {data.org_title && (
-                <h3 className="text-[14px] font-black tracking-tight text-[#1E4D2B] uppercase leading-none">
+                <h3 className="text-[14px] font-bold tracking-tight text-[#1E4D2B] uppercase leading-none">
                   {data.org_title}
                 </h3>
               )}
               {data.org_subtitle && (
-                <p className="text-[9.5px] font-bold text-gray-700 tracking-wide mt-0.5">
+                <p className="text-[9.5px] font-semibold text-gray-700 tracking-wide mt-0.5">
                   {data.org_subtitle}
                 </p>
               )}
@@ -114,7 +114,7 @@ export default function VolunteerIdCard({
             <img
               src={logoSrc}
               alt="Kanha Sarthi Foundation Logo"
-              className="w-full h-auto max-h-[96px] object-contain block"
+              className="w-full h-auto max-h-[96px] object-contain block opacity-88 brightness-105 contrast-90"
             />
           </div>
         )}
@@ -122,19 +122,19 @@ export default function VolunteerIdCard({
 
       {/* Card Inner Foreground (Compact Height) */}
       <div className="relative z-10 px-4 pt-0.5 pb-2.5 flex flex-col items-center text-center">
-        {/* Section 8 Registered NGO -> Green Belt IDENTITY CARD */}
+        {/* Section 8 Registered NGO -> Green Belt IDENTITY CARD (Auto-resizes with text length & lines) */}
         <div className="w-full flex flex-col items-center">
           {taglineText && (
-            <p className="text-[10px] font-extrabold text-gray-700 tracking-wide leading-tight">
+            <p className="text-[10px] font-bold text-gray-700 tracking-wide leading-tight">
               {taglineText}
             </p>
           )}
 
           {ribbonText && (
             <div
-              className="mt-1 w-[94%] py-0.5 px-3 bg-[#1E4D2B] text-[#FDE68A] text-[10px] font-black uppercase tracking-[0.22em] shadow-xs"
+              className="mt-1 inline-flex items-center justify-center w-auto min-w-[62%] max-w-[96%] px-5 py-1 bg-[#1E4D2B] text-[#FDE68A] text-[10px] font-black uppercase tracking-[0.18em] leading-snug text-center whitespace-normal break-words shadow-xs"
               style={{
-                clipPath: "polygon(0 0, 100% 0, 97% 50%, 100% 100%, 0 100%, 3% 50%)",
+                clipPath: "polygon(0 0, 100% 0, calc(100% - 7px) 50%, 100% 100%, 0 100%, 7px 50%)",
               }}
             >
               {ribbonText}
