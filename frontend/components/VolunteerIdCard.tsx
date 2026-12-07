@@ -118,7 +118,7 @@ export default function VolunteerIdCard({
               <img
                 src={logoSrc}
                 alt="Kanha Sarthi Foundation Logo"
-                className="w-full h-auto max-h-[76px] object-contain block opacity-88 brightness-105 contrast-90"
+                className="w-full h-auto max-h-[70px] object-contain block opacity-88 brightness-105 contrast-90"
               />
             </div>
           )}
@@ -133,7 +133,7 @@ export default function VolunteerIdCard({
 
           {ribbonText && (
             <div
-              className="mt-1 inline-flex items-center justify-center w-auto min-w-[60%] max-w-[96%] px-4 py-0.5 bg-[#1E4D2B] text-[#FDE68A] text-[8.5px] font-black uppercase tracking-[0.16em] leading-snug text-center whitespace-normal break-words shadow-xs"
+              className="mt-0.5 inline-flex items-center justify-center w-auto min-w-[60%] max-w-[96%] px-4 py-0.5 bg-[#1E4D2B] text-[#FDE68A] text-[8.5px] font-black uppercase tracking-[0.16em] leading-snug text-center whitespace-normal break-words shadow-xs"
               style={{
                 clipPath: "polygon(0 0, 100% 0, calc(100% - 6px) 50%, 100% 100%, 0 100%, 6px 50%)",
               }}
@@ -144,46 +144,46 @@ export default function VolunteerIdCard({
         </div>
       </div>
 
-      {/* Middle Section: Photo + Member Details */}
-      <div className="relative z-10 px-3 flex flex-col items-center text-center my-auto py-1.5">
-        {/* Circular Photo with Staggered Two-Tone Ring Arcs */}
-        <div className="relative mb-2 h-[116px] w-[116px] flex items-center justify-center">
+      {/* Middle Section: Larger Photo Circle + Bold Member Details */}
+      <div className="relative z-10 px-3 flex flex-col items-center text-center my-auto py-1">
+        {/* Enlarged Circular Photo with Staggered Two-Tone Ring Arcs */}
+        <div className="relative mb-1.5 h-[146px] w-[146px] flex items-center justify-center">
           <svg
             viewBox="0 0 200 200"
             className="absolute inset-0 w-full h-full pointer-events-none"
             aria-hidden="true"
           >
             <path
-              d="M 100 24 A 76 76 0 0 0 24 100"
+              d="M 100 22 A 78 78 0 0 0 22 100"
               fill="none"
               stroke="#4B5563"
               strokeWidth="4.5"
               strokeLinecap="butt"
             />
             <path
-              d="M 176 100 A 76 76 0 0 1 100 176"
+              d="M 178 100 A 78 78 0 0 1 100 178"
               fill="none"
               stroke="#4B5563"
               strokeWidth="4.5"
               strokeLinecap="butt"
             />
             <path
-              d="M 100 15 A 85 85 0 0 1 185 100"
+              d="M 100 13 A 87 87 0 0 1 187 100"
               fill="none"
               stroke="#F59E0B"
-              strokeWidth="16"
+              strokeWidth="15"
               strokeLinecap="butt"
             />
             <path
-              d="M 15 100 A 85 85 0 0 0 100 185"
+              d="M 13 100 A 87 87 0 0 0 100 187"
               fill="none"
               stroke="#F59E0B"
-              strokeWidth="16"
+              strokeWidth="15"
               strokeLinecap="butt"
             />
           </svg>
 
-          <div className="h-[94px] w-[94px] rounded-full overflow-hidden bg-gray-100 border-2 border-white shadow-inner flex items-center justify-center relative z-10">
+          <div className="h-[120px] w-[120px] rounded-full overflow-hidden bg-gray-100 border-2 border-white shadow-inner flex items-center justify-center relative z-10">
             {data.photo ? (
               <img
                 src={data.photo}
@@ -191,35 +191,35 @@ export default function VolunteerIdCard({
                 className="h-full w-full object-cover"
               />
             ) : (
-              <span className="text-xl font-black text-[#1E4D2B]">{initials}</span>
+              <span className="text-2xl font-black text-[#1E4D2B]">{initials}</span>
             )}
           </div>
         </div>
 
-        {/* Bold Centered Credentials */}
+        {/* Bold Centered Credentials (All Member Data Bold) */}
         <div className="w-full space-y-0.5 px-1">
-          <h4 className="text-[13px] font-black uppercase tracking-wide text-gray-900 leading-tight">
+          <h4 className="text-[13.5px] font-black uppercase tracking-wide text-gray-900 leading-tight">
             {data.name || "MEMBER NAME"}
           </h4>
           {cardIdText && (
-            <p className="text-[10.5px] font-extrabold text-gray-900 tracking-wider font-mono leading-tight">
+            <p className="text-[11px] font-black text-gray-900 tracking-wider font-mono leading-tight">
               {cardIdText}
             </p>
           )}
           {data.role && (
-            <p className="text-[10.5px] font-black uppercase text-[#1E4D2B] tracking-wider leading-tight">
+            <p className="text-[11px] font-black uppercase text-[#1E4D2B] tracking-wider leading-tight">
               {data.role}
             </p>
           )}
           {(data.phone || data.address) && (
-            <div className="pt-0.5 space-y-0.5 text-[8.8px] text-gray-800 leading-tight">
+            <div className="pt-0.5 space-y-0.5 text-[9.2px] text-gray-900 leading-tight">
               {data.phone && (
-                <p className="font-bold">
+                <p className="font-extrabold">
                   {data.phone}
                 </p>
               )}
               {data.address && (
-                <p className="font-semibold text-gray-700 line-clamp-2">
+                <p className="font-extrabold text-gray-800 line-clamp-2">
                   {data.address}
                 </p>
               )}
@@ -228,20 +228,20 @@ export default function VolunteerIdCard({
         </div>
       </div>
 
-      {/* Bottom NGO Footer: Address -> Next Line Email ID -> Next Line Website Link */}
-      <div className="relative z-10 px-3 pb-2.5 pt-1.5 border-t border-gray-200 mx-2 text-center space-y-0.5 text-[7.6px] text-gray-800 leading-tight">
+      {/* Bottom NGO Footer: Tight spacing between Address, Email ID, Website Link */}
+      <div className="relative z-10 px-3 pb-2 pt-1 border-t border-gray-200 mx-2 text-center space-y-0 text-[7.6px] text-gray-800 leading-[1.22]">
         {data.ngo_address && (
-          <div className="font-semibold text-gray-800 block">
+          <div className="font-bold text-gray-800 block m-0">
             {data.ngo_address}
           </div>
         )}
         {data.ngo_email && (
-          <div className="font-semibold text-gray-700 break-all block">
+          <div className="font-bold text-gray-700 break-all block m-0">
             {data.ngo_email}
           </div>
         )}
         {data.website && (
-          <div className="font-bold text-[#1E4D2B] break-all block">
+          <div className="font-extrabold text-[#1E4D2B] break-all block m-0">
             {data.website}
           </div>
         )}
