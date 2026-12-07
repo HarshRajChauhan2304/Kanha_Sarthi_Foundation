@@ -196,6 +196,31 @@ const detectCauseType = (causeStr: string): CauseType => {
   return "other";
 };
 
+type VerificationStatus = "Pending" | "Verified" | "Rejected";
+
+interface Beneficiary {
+  verification_status?: VerificationStatus;
+  is_verified?: boolean;
+  verified_by?: string;
+  verified_at?: string;
+  verification_notes?: string;
+  added_by_role?: string;
+  added_by_email?: string;
+  added_by_name?: string;
+}
+
+const getVerificationStatus = (b: Beneficiary): VerificationStatus => {
+  const raw = String(b?.verification_status || "").trim().toLowerCase();
+  if (raw === "verified" || raw === "approved") return "Verified";
+  if (raw === "rejected") return "Rejected";
+  if (raw === "pending") return "Pending";
+  if (b?.is_verified === true) return "Verified";
+  if (b?.is_verified === false || String(b?.added_by_role || "").toLowerCase() === "volunteer") {
+    return "Pending";
+  }
+  return "Verified";
+};
+
 export default function AdminBeneficiariesPage() {
   const router = useRouter();
   const [isAdmin, setIsAdmin] = useState(false);
@@ -207,11 +232,16 @@ export default function AdminBeneficiariesPage() {
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState("");
   const [activeTabFilter, setActiveTabFilter] = useState<string>("ALL");
+  const [verificationFilter, setVerificationFilter] = useState<"ALL" | VerificationStatus>("ALL");
+  const [verifyingId, setVerifyingId] = useState<number | null>(null);
   
   // Modal toggles
   const [showForm, setShowForm] = useState(false);
   const [editing, setEditing] = useState<Beneficiary | null>(null);
   const [viewing, setViewing] = useState<Beneficiary | null>(null);
+  const [modalVerifyNote, setModalVerifyNote] = useState("");
+  const [formVerificationStatus, setFormVerificationStatus] = useState<VerificationStatus>("Verified");
+  const [formVerificationNotes, setFormVerificationNotes] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
   // File uploading states
@@ -585,6 +615,8 @@ export default function AdminBeneficiariesPage() {
     setFormBenefitNote("");
     setFormCausesDonated(b.causes_donated || []);
     setFormChildren(b.children || []);
+    setFormVerificationStatus(getVerificationStatus(b));
+    setFormVerificationNotes(b.verification_notes || "");
     setShowForm(true);
   };
 
@@ -605,6 +637,8 @@ export default function AdminBeneficiariesPage() {
     setFormBenefitNote("");
     setFormCausesDonated([]);
     setFormChildren([]);
+    setFormVerificationStatus(isVolunteer ? "Pending" : "Verified");
+    setFormVerificationNotes("");
     setShowForm(true);
   };
 
@@ -674,7 +708,14 @@ export default function AdminBeneficiariesPage() {
       causes_donated: formCausesDonated.length > 0 ? formCausesDonated : [formSelectedCauseTitle || config.label],
       donation_pic_url: formBenefitRecords[0]?.url || "",
       donation_pics: formBenefitRecords.map((r) => r.url),
-      benefit_records: formBenefitRecords
+      benefit_records: formBenefitRecords,
+      ...(!isVolunteer
+        ? {
+            verification_status: formVerificationStatus,
+            is_verified: formVerificationStatus === "Verified",
+            verification_notes: formVerificationNotes.trim(),
+          }
+        : {}),
     };
 
     try {
@@ -698,6 +739,51 @@ export default function AdminBeneficiariesPage() {
       alert("An error occurred. Please try again.");
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  // Admin-Only Beneficiary Verification Handler
+  const handleVerifyAction = async (
+    b: Beneficiary,
+    status: VerificationStatus,
+    notes?: string
+  ) => {
+    if (isVolunteer) {
+      alert("Only Admin can verify beneficiary records.");
+      return;
+    }
+
+    setVerifyingId(b.id);
+    try {
+      const res = await fetch("/api/beneficiaries", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: b.id,
+          verification_status: status,
+          verification_notes: notes !== undefined ? notes : b.verification_notes || "",
+        }),
+      });
+
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        alert(data.error || "Failed to update verification status.");
+        return;
+      }
+
+      const updatedItem = data.item;
+      setBeneficiaries((prev) =>
+        prev.map((item) => (item.id === b.id ? { ...item, ...updatedItem } : item))
+      );
+      if (viewing && viewing.id === b.id) {
+        setViewing({ ...viewing, ...updatedItem });
+      }
+      fetchData();
+    } catch (err) {
+      console.error("Error updating verification status:", err);
+      alert("Error updating verification status.");
+    } finally {
+      setVerifyingId(null);
     }
   };
 
@@ -734,12 +820,17 @@ export default function AdminBeneficiariesPage() {
 
     const matchesQuery = name.includes(query) || parents.includes(query) || address.includes(query) || phone.includes(query) || email.includes(query) || aadhar.includes(query);
     const matchesTab = activeTabFilter === "ALL" || causeType === activeTabFilter;
+    const vStatus = getVerificationStatus(b);
+    const matchesVerification = verificationFilter === "ALL" || vStatus === verificationFilter;
 
-    return matchesQuery && matchesTab;
+    return matchesQuery && matchesTab && matchesVerification;
   });
 
   // Calculate quick stats
   const totalCount = beneficiaries.length;
+  const pendingVerifyCount = beneficiaries.filter(b => getVerificationStatus(b) === "Pending").length;
+  const verifiedCount = beneficiaries.filter(b => getVerificationStatus(b) === "Verified").length;
+  const rejectedCount = beneficiaries.filter(b => getVerificationStatus(b) === "Rejected").length;
   const womenCareCount = beneficiaries.filter(b => (b.cause_type === "women_care" || detectCauseType(b.causes_donated?.[0] || "") === "women_care")).length;
   const birthdayCount = beneficiaries.filter(b => (b.cause_type === "birthday" || detectCauseType(b.causes_donated?.[0] || "") === "birthday")).length;
   const studyKitCount = beneficiaries.filter(b => (b.cause_type === "studykit" || detectCauseType(b.causes_donated?.[0] || "") === "studykit")).length;
@@ -817,10 +908,41 @@ export default function AdminBeneficiariesPage() {
             <span className="text-2xl font-black text-emerald-600 dark:text-emerald-400 block mt-1">{foodCount}</span>
           </div>
           <div className="bg-white dark:bg-[#101412] p-4 rounded-2xl border border-gray-150/45 dark:border-zinc-850">
-            <span className="text-[10px] font-black text-gray-400 dark:text-zinc-500 uppercase tracking-widest block">Aadhaar Verified</span>
-            <span className="text-2xl font-black text-amber-500 block mt-1">{aadharCount}</span>
+            <span className="text-[10px] font-black text-gray-400 dark:text-zinc-500 uppercase tracking-widest block">Admin Verified</span>
+            <span className="text-2xl font-black text-[#1E4D2B] dark:text-[#52c47c] block mt-1">{verifiedCount}</span>
+            <span className="text-[10px] text-amber-500 font-bold block mt-0.5">
+              {pendingVerifyCount > 0 ? `⏳ ${pendingVerifyCount} Pending` : `Aadhaar: ${aadharCount}`}
+            </span>
           </div>
         </div>
+
+        {/* Pending Verification Notice Banner */}
+        {pendingVerifyCount > 0 && (
+          <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="space-y-0.5">
+              <p className="text-xs font-black text-amber-600 dark:text-amber-400 uppercase tracking-wider flex items-center gap-1.5">
+                <span>⏳</span>
+                <span>
+                  {pendingVerifyCount} Beneficiary {pendingVerifyCount === 1 ? "Record" : "Records"} Pending Admin Verification
+                </span>
+              </p>
+              <p className="text-xs text-gray-600 dark:text-zinc-300">
+                {isVolunteer
+                  ? "Beneficiaries added by volunteers stay in Pending status until verified from the Admin's end."
+                  : "Review volunteer-submitted beneficiary details and proof photos, then click Verify from Admin's end."}
+              </p>
+            </div>
+            {!isVolunteer && (
+              <button
+                type="button"
+                onClick={() => setVerificationFilter(verificationFilter === "Pending" ? "ALL" : "Pending")}
+                className="px-4 py-2 bg-amber-500 hover:bg-amber-600 text-black text-xs font-black rounded-xl shadow transition-all cursor-pointer shrink-0"
+              >
+                {verificationFilter === "Pending" ? "Show All Records" : `Review Pending (${pendingVerifyCount})`}
+              </button>
+            )}
+          </div>
+        )}
 
         {/* Tab Filter & Search Bar */}
         <div className="space-y-3">
@@ -843,6 +965,38 @@ export default function AdminBeneficiariesPage() {
                 }`}
               >
                 {tab.label}
+              </button>
+            ))}
+          </div>
+
+          {/* Admin Verification Status Filter */}
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[10px] font-black uppercase tracking-wider text-gray-400 dark:text-zinc-500 mr-1">
+              Verification Filter:
+            </span>
+            {(
+              [
+                { id: "ALL", label: `All (${totalCount})` },
+                { id: "Pending", label: `⏳ Pending Admin Approval (${pendingVerifyCount})` },
+                { id: "Verified", label: `✅ Verified (${verifiedCount})` },
+                { id: "Rejected", label: `❌ Rejected (${rejectedCount})` },
+              ] as const
+            ).map((vf) => (
+              <button
+                key={vf.id}
+                type="button"
+                onClick={() => setVerificationFilter(vf.id)}
+                className={`px-3 py-1.5 rounded-lg text-[11px] font-bold transition-all cursor-pointer border ${
+                  verificationFilter === vf.id
+                    ? vf.id === "Pending"
+                      ? "bg-amber-500 text-black border-amber-500 shadow"
+                      : vf.id === "Rejected"
+                      ? "bg-red-600 text-white border-red-600 shadow"
+                      : "bg-[#1E4D2B] dark:bg-[#52c47c] text-white dark:text-black border-transparent shadow"
+                    : "bg-white dark:bg-[#101412] text-gray-600 dark:text-zinc-400 border-gray-200 dark:border-zinc-800 hover:bg-gray-100 dark:hover:bg-zinc-850"
+                }`}
+              >
+                {vf.label}
               </button>
             ))}
           </div>
@@ -947,21 +1101,99 @@ export default function AdminBeneficiariesPage() {
                           </p>
                         </td>
                         <td className="px-6 py-4">
-                          {aadharVal || aadharUrl ? (
-                            <div className="space-y-1">
-                              <span className="px-2 py-0.5 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/40 text-emerald-700 dark:text-emerald-400 text-[10px] font-black rounded block w-fit">
-                                ✓ Aadhaar Provided
-                              </span>
-                              {aadharVal && <span className="text-[10px] text-gray-500 dark:text-zinc-400 block font-mono">{aadharVal}</span>}
-                              {aadharUrl && (
-                                <a href={aadharUrl} target="_blank" rel="noreferrer" className="text-[10px] text-blue-500 hover:underline block font-bold">
-                                  View Doc ↗
-                                </a>
-                              )}
-                            </div>
-                          ) : (
-                            <span className="text-[10px] text-gray-400 italic">Optional / Not provided</span>
-                          )}
+                          {(() => {
+                            const vStatus = getVerificationStatus(b);
+                            const addedByVol = String(b.added_by_role || "").toLowerCase() === "volunteer";
+                            const isBusy = verifyingId === b.id;
+
+                            return (
+                              <div className="space-y-2">
+                                {/* Admin Verification Section */}
+                                <div className="space-y-1">
+                                  {vStatus === "Verified" ? (
+                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-700/50 text-emerald-700 dark:text-emerald-300 text-[10px] font-black rounded-md w-fit">
+                                      ✅ Verified by Admin
+                                    </span>
+                                  ) : vStatus === "Rejected" ? (
+                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-700/50 text-red-700 dark:text-red-300 text-[10px] font-black rounded-md w-fit">
+                                      ❌ Verification Rejected
+                                    </span>
+                                  ) : (
+                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-amber-50 dark:bg-amber-950/50 border border-amber-300 dark:border-amber-700/60 text-amber-700 dark:text-amber-300 text-[10px] font-black rounded-md w-fit">
+                                      ⏳ Pending Admin Verification
+                                    </span>
+                                  )}
+
+                                  {addedByVol && (
+                                    <span className="block text-[10px] text-blue-600 dark:text-blue-400 font-bold">
+                                      Added by Volunteer{b.added_by_name ? `: ${b.added_by_name}` : ""}
+                                    </span>
+                                  )}
+
+                                  {!isVolunteer ? (
+                                    <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                                      {vStatus !== "Verified" && (
+                                        <button
+                                          type="button"
+                                          disabled={isBusy}
+                                          onClick={() => handleVerifyAction(b, "Verified")}
+                                          className="px-2.5 py-1 bg-[#1E4D2B] hover:bg-[#15381E] text-white text-[10px] font-black rounded-lg shadow-xs cursor-pointer disabled:opacity-50 transition-colors"
+                                        >
+                                          {isBusy ? "..." : "✓ Verify"}
+                                        </button>
+                                      )}
+                                      {vStatus === "Pending" && (
+                                        <button
+                                          type="button"
+                                          disabled={isBusy}
+                                          onClick={() => handleVerifyAction(b, "Rejected")}
+                                          className="px-2 py-1 bg-red-50 dark:bg-red-950/40 hover:bg-red-100 dark:hover:bg-red-900/50 text-red-600 dark:text-red-300 border border-red-200 dark:border-red-800/40 text-[10px] font-bold rounded-lg cursor-pointer disabled:opacity-50 transition-colors"
+                                        >
+                                          Reject
+                                        </button>
+                                      )}
+                                      {vStatus === "Verified" && (
+                                        <button
+                                          type="button"
+                                          disabled={isBusy}
+                                          onClick={() => handleVerifyAction(b, "Pending")}
+                                          className="px-2 py-0.5 text-[10px] font-bold text-gray-500 dark:text-zinc-400 hover:text-amber-500 border border-gray-200 dark:border-zinc-800 rounded-md cursor-pointer disabled:opacity-50 transition-colors"
+                                          title="Revert to Pending verification"
+                                        >
+                                          Mark Pending
+                                        </button>
+                                      )}
+                                    </div>
+                                  ) : (
+                                    vStatus === "Pending" && (
+                                      <span className="block text-[9px] text-gray-400 dark:text-zinc-500 italic">
+                                        Waiting for Admin to verify
+                                      </span>
+                                    )
+                                  )}
+                                </div>
+
+                                {/* Aadhaar Document Indicator */}
+                                <div className="pt-1 border-t border-gray-100 dark:border-zinc-800/70">
+                                  {aadharVal || aadharUrl ? (
+                                    <div className="space-y-0.5">
+                                      <span className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400 block">
+                                        🪪 Aadhaar Provided
+                                      </span>
+                                      {aadharVal && <span className="text-[10px] text-gray-500 dark:text-zinc-400 block font-mono">{aadharVal}</span>}
+                                      {aadharUrl && (
+                                        <a href={aadharUrl} target="_blank" rel="noreferrer" className="text-[10px] text-blue-500 hover:underline block font-bold">
+                                          View Doc ↗
+                                        </a>
+                                      )}
+                                    </div>
+                                  ) : (
+                                    <span className="text-[10px] text-gray-400 italic">Aadhaar: Optional</span>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          })()}
                         </td>
                         <td className="px-6 py-4">
                           {(() => {
@@ -974,7 +1206,10 @@ export default function AdminBeneficiariesPage() {
                             return (
                               <button
                                 type="button"
-                                onClick={() => setViewing(b)}
+                                onClick={() => {
+                                  setViewing(b);
+                                  setModalVerifyNote(b.verification_notes || "");
+                                }}
                                 className="group flex items-center gap-2 text-left cursor-pointer"
                                 title="Click to view all uploaded photos"
                               >
@@ -1003,7 +1238,10 @@ export default function AdminBeneficiariesPage() {
                         <td className="px-6 py-4 text-right">
                           <div className="flex items-center justify-end gap-1.5">
                             <button
-                              onClick={() => setViewing(b)}
+                              onClick={() => {
+                                setViewing(b);
+                                setModalVerifyNote(b.verification_notes || "");
+                              }}
                               className="p-1.5 text-blue-500 hover:bg-blue-50 dark:hover:bg-blue-950/20 rounded-lg transition-colors cursor-pointer"
                               title="View full record"
                             >
@@ -1072,9 +1310,33 @@ export default function AdminBeneficiariesPage() {
                   return (
                     <div className="space-y-6">
                       <div className="border-b border-gray-200 dark:border-zinc-850 pb-4">
-                        <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-black border ${cfg.badgeBg} ${cfg.badgeBorder} ${cfg.badgeText}`}>
-                          {cfg.icon} {cfg.label} Program
-                        </span>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-black border ${cfg.badgeBg} ${cfg.badgeBorder} ${cfg.badgeText}`}>
+                            {cfg.icon} {cfg.label} Program
+                          </span>
+                          {(() => {
+                            const vStatus = getVerificationStatus(viewing);
+                            if (vStatus === "Verified") {
+                              return (
+                                <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-black bg-emerald-500/15 text-emerald-600 dark:text-emerald-300 border border-emerald-500/30">
+                                  ✅ Verified by Admin
+                                </span>
+                              );
+                            }
+                            if (vStatus === "Rejected") {
+                              return (
+                                <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-black bg-red-500/15 text-red-600 dark:text-red-300 border border-red-500/30">
+                                  ❌ Verification Rejected
+                                </span>
+                              );
+                            }
+                            return (
+                              <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-black bg-amber-500/15 text-amber-600 dark:text-amber-300 border border-amber-500/30">
+                                ⏳ Pending Admin Verification
+                              </span>
+                            );
+                          })()}
+                        </div>
                         <h2 className="text-2xl font-black text-gray-900 dark:text-white mt-2">
                           {displayName}
                         </h2>
@@ -1084,6 +1346,82 @@ export default function AdminBeneficiariesPage() {
                           </p>
                         )}
                       </div>
+
+                      {/* Admin Verification Control Panel */}
+                      {(() => {
+                        const vStatus = getVerificationStatus(viewing);
+                        const isBusy = verifyingId === viewing.id;
+                        return (
+                          <div className="p-4 rounded-2xl bg-gray-50 dark:bg-[#101412] border border-gray-200/70 dark:border-zinc-850 space-y-3">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <h4 className="text-[10px] font-black text-[#52c47c] uppercase tracking-wider">
+                                Admin Verification Details
+                              </h4>
+                              {viewing.added_by_role && (
+                                <span className="text-[10px] font-bold text-blue-600 dark:text-blue-400">
+                                  Added by {viewing.added_by_role === "volunteer" ? "Volunteer" : "Admin"}
+                                  {viewing.added_by_name ? ` (${viewing.added_by_name})` : ""}
+                                </span>
+                              )}
+                            </div>
+
+                            {viewing.verified_by && vStatus !== "Pending" && (
+                              <p className="text-xs text-gray-600 dark:text-zinc-300">
+                                Reviewed by <span className="font-bold">{viewing.verified_by}</span>
+                                {viewing.verified_at ? ` on ${new Date(viewing.verified_at).toLocaleString()}` : ""}
+                              </p>
+                            )}
+
+                            {viewing.verification_notes && (
+                              <p className="text-xs text-gray-500 dark:text-zinc-400 italic">
+                                Note: {viewing.verification_notes}
+                              </p>
+                            )}
+
+                            {!isVolunteer ? (
+                              <div className="space-y-2 pt-1 border-t border-gray-200/60 dark:border-zinc-800">
+                                <input
+                                  type="text"
+                                  value={modalVerifyNote}
+                                  onChange={(e) => setModalVerifyNote(e.target.value)}
+                                  placeholder="Optional admin verification note..."
+                                  className="w-full px-3 py-2 bg-white dark:bg-zinc-950 border border-gray-200 dark:border-zinc-800 rounded-xl text-xs text-gray-900 dark:text-white focus:outline-none focus:ring-1 focus:ring-[#52c47c]"
+                                />
+                                <div className="flex flex-wrap gap-2">
+                                  <button
+                                    type="button"
+                                    disabled={isBusy || vStatus === "Verified"}
+                                    onClick={() => handleVerifyAction(viewing, "Verified", modalVerifyNote || viewing.verification_notes || "")}
+                                    className="px-4 py-2 bg-[#1E4D2B] hover:bg-[#15381E] disabled:opacity-40 text-white text-xs font-black rounded-xl cursor-pointer transition-colors"
+                                  >
+                                    {isBusy ? "Updating..." : "✓ Verify Beneficiary"}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={isBusy || vStatus === "Pending"}
+                                    onClick={() => handleVerifyAction(viewing, "Pending", modalVerifyNote || viewing.verification_notes || "")}
+                                    className="px-3.5 py-2 bg-amber-500/15 hover:bg-amber-500/25 disabled:opacity-40 text-amber-600 dark:text-amber-300 border border-amber-500/30 text-xs font-bold rounded-xl cursor-pointer transition-colors"
+                                  >
+                                    ⏳ Mark Pending
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={isBusy || vStatus === "Rejected"}
+                                    onClick={() => handleVerifyAction(viewing, "Rejected", modalVerifyNote || viewing.verification_notes || "")}
+                                    className="px-3.5 py-2 bg-red-500/15 hover:bg-red-500/25 disabled:opacity-40 text-red-600 dark:text-red-300 border border-red-500/30 text-xs font-bold rounded-xl cursor-pointer transition-colors"
+                                  >
+                                    ✕ Reject
+                                  </button>
+                                </div>
+                              </div>
+                            ) : (
+                              <p className="text-[11px] text-amber-600 dark:text-amber-400 font-bold">
+                                🔒 Only Admin can verify or change verification status from the Admin panel.
+                              </p>
+                            )}
+                          </div>
+                        );
+                      })()}
 
                       {/* Details Grid */}
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -1453,6 +1791,47 @@ export default function AdminBeneficiariesPage() {
                         3. Contact & Verification Details <span className="text-red-500">*</span>
                       </h3>
                     </div>
+
+                    {/* Verification Status Notice / Admin Control */}
+                    {isVolunteer ? (
+                      <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-700 dark:text-amber-300 space-y-1">
+                        <p className="font-black uppercase tracking-wider text-[10px]">
+                          ⏳ Verification: Admin Approval Required
+                        </p>
+                        <p className="text-[11px]">
+                          Records added or updated by Volunteers remain <span className="font-bold">Pending Verification</span> until verified from the Admin&apos;s end.
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 rounded-xl bg-white dark:bg-zinc-950 border border-emerald-500/25">
+                        <div>
+                          <label className="block text-[10px] font-black text-[#1E4D2B] dark:text-[#52c47c] uppercase tracking-wider mb-1">
+                            Admin Verification Status
+                          </label>
+                          <select
+                            value={formVerificationStatus}
+                            onChange={(e) => setFormVerificationStatus(e.target.value as VerificationStatus)}
+                            className="w-full px-3 py-2 bg-gray-50 dark:bg-[#101412] border border-gray-200 dark:border-zinc-800 rounded-lg text-xs font-bold text-gray-900 dark:text-white focus:outline-none focus:ring-1 focus:ring-[#52c47c]"
+                          >
+                            <option value="Verified">✅ Verified by Admin</option>
+                            <option value="Pending">⏳ Pending Verification</option>
+                            <option value="Rejected">❌ Rejected</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block text-[10px] font-bold text-gray-500 dark:text-zinc-400 uppercase tracking-wider mb-1">
+                            Verification Note <span className="font-normal lowercase">(optional)</span>
+                          </label>
+                          <input
+                            type="text"
+                            value={formVerificationNotes}
+                            onChange={(e) => setFormVerificationNotes(e.target.value)}
+                            placeholder="e.g. Field checked & approved"
+                            className="w-full px-3 py-2 bg-gray-50 dark:bg-[#101412] border border-gray-200 dark:border-zinc-800 rounded-lg text-xs text-gray-900 dark:text-white focus:outline-none focus:ring-1 focus:ring-[#52c47c]"
+                          />
+                        </div>
+                      </div>
+                    )}
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                       {/* Phone Number (Universal Mandatory) */}

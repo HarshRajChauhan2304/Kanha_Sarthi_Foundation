@@ -13,6 +13,14 @@ CREATE TABLE IF NOT EXISTS public.beneficiaries (
   children JSONB DEFAULT '[]'::jsonb, -- Array of child objects: { name: string, dob: string, aadhar_number?: string, aadhar_upload_url?: string }
   causes_donated JSONB DEFAULT '[]'::jsonb, -- Array of strings (cause names or IDs)
   donation_pic_url TEXT,
+  verification_status TEXT DEFAULT 'Pending', -- 'Pending' | 'Verified' | 'Rejected' (Admin-only verification)
+  is_verified BOOLEAN DEFAULT false,
+  verified_by TEXT,
+  verified_at TIMESTAMP WITH TIME ZONE,
+  verification_notes TEXT,
+  added_by_role TEXT DEFAULT 'admin',
+  added_by_email TEXT,
+  added_by_name TEXT,
   created_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL
 );
 

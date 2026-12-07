@@ -220,6 +220,49 @@ export async function resilientPost({
       .select()
       .single();
 
+    if (error && table === 'beneficiaries') {
+      const noVerifyInsert: any = { ...supabaseData };
+      delete noVerifyInsert.verification_status;
+      delete noVerifyInsert.is_verified;
+      delete noVerifyInsert.verified_by;
+      delete noVerifyInsert.verified_at;
+      delete noVerifyInsert.verification_notes;
+      delete noVerifyInsert.added_by_role;
+      delete noVerifyInsert.added_by_email;
+      delete noVerifyInsert.added_by_name;
+      delete noVerifyInsert.updated_at;
+
+      const retryNoVerify = await supabaseAdmin
+        .from(table)
+        .insert([noVerifyInsert])
+        .select()
+        .single();
+      data = retryNoVerify.data;
+      error = retryNoVerify.error;
+
+      if (error) {
+        const legacyInsert = {
+          father_name: supabaseData.father_name || supabaseData.parents_name || supabaseData.beneficiary_name || "",
+          mother_name: supabaseData.mother_name || "",
+          address: supabaseData.address || "",
+          father_aadhar_number: supabaseData.father_aadhar_number || supabaseData.aadhar_number || "",
+          father_aadhar_upload_url: supabaseData.father_aadhar_upload_url || supabaseData.aadhar_upload_url || "",
+          mother_aadhar_number: supabaseData.mother_aadhar_number || "",
+          mother_aadhar_upload_url: supabaseData.mother_aadhar_upload_url || "",
+          children: supabaseData.children || [],
+          causes_donated: supabaseData.causes_donated || [],
+          donation_pic_url: supabaseData.donation_pic_url || "",
+        };
+        const retryLegacy = await supabaseAdmin
+          .from(table)
+          .insert([legacyInsert])
+          .select()
+          .single();
+        data = retryLegacy.data;
+        error = retryLegacy.error;
+      }
+    }
+
     if (error && error.message?.includes('dob')) {
       const retryData = { ...supabaseData };
       delete retryData.dob;
@@ -308,6 +351,51 @@ export async function resilientPut({
       .eq(idField, idOrKey)
       .select()
       .single();
+
+    if (error && table === 'beneficiaries') {
+      const noVerifyUpdate: any = { ...supabaseData };
+      delete noVerifyUpdate.verification_status;
+      delete noVerifyUpdate.is_verified;
+      delete noVerifyUpdate.verified_by;
+      delete noVerifyUpdate.verified_at;
+      delete noVerifyUpdate.verification_notes;
+      delete noVerifyUpdate.added_by_role;
+      delete noVerifyUpdate.added_by_email;
+      delete noVerifyUpdate.added_by_name;
+      delete noVerifyUpdate.updated_at;
+
+      const retryNoVerify = await supabaseAdmin
+        .from(table)
+        .update(noVerifyUpdate)
+        .eq(idField, idOrKey)
+        .select()
+        .single();
+      data = retryNoVerify.data;
+      error = retryNoVerify.error;
+
+      if (error) {
+        const legacyUpdate = {
+          father_name: supabaseData.father_name || supabaseData.parents_name || supabaseData.beneficiary_name || "",
+          mother_name: supabaseData.mother_name || "",
+          address: supabaseData.address || "",
+          father_aadhar_number: supabaseData.father_aadhar_number || supabaseData.aadhar_number || "",
+          father_aadhar_upload_url: supabaseData.father_aadhar_upload_url || supabaseData.aadhar_upload_url || "",
+          mother_aadhar_number: supabaseData.mother_aadhar_number || "",
+          mother_aadhar_upload_url: supabaseData.mother_aadhar_upload_url || "",
+          children: supabaseData.children || [],
+          causes_donated: supabaseData.causes_donated || [],
+          donation_pic_url: supabaseData.donation_pic_url || "",
+        };
+        const retryLegacy = await supabaseAdmin
+          .from(table)
+          .update(legacyUpdate)
+          .eq(idField, idOrKey)
+          .select()
+          .single();
+        data = retryLegacy.data;
+        error = retryLegacy.error;
+      }
+    }
 
     if (error && error.message?.includes('dob')) {
       const retryData = { ...supabaseData };

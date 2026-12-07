@@ -565,6 +565,8 @@ export default function AdminPanelPage() {
   const [adminConfirmNewPassword, setAdminConfirmNewPassword] = useState("");
   const [showPendingDeleteModal, setShowPendingDeleteModal] = useState(false);
   const [deletingPendingId, setDeletingPendingId] = useState<string | number | null>(null);
+  const [beneficiariesList, setBeneficiariesList] = useState<any[]>([]);
+  const [verifyingBenId, setVerifyingBenId] = useState<number | null>(null);
 
   // Verify Admin session strictly via server HttpOnly cookie on mount
   useEffect(() => {
@@ -627,6 +629,15 @@ export default function AdminPanelPage() {
         }
       } catch (userErr) {
         console.error("Error pre-loading users list:", userErr);
+      }
+
+      // Fetch beneficiaries always to track volunteer-added records pending Admin verification
+      try {
+        const benRes = await fetch('/api/beneficiaries', { cache: 'no-store' });
+        const benData = await benRes.json();
+        setBeneficiariesList(Array.isArray(benData) ? benData : []);
+      } catch (benErr) {
+        console.error("Error loading beneficiaries for verification queue:", benErr);
       }
 
       if (activeTab === "Causes") {
@@ -2533,6 +2544,9 @@ export default function AdminPanelPage() {
           {(["Causes", "SpotlightCampaign", "FestivalPopup", "DonateMonthly", "Reminders", "Users", "Applications", "Tasks", "StarVolunteers", "Reviews", "Blogs", "Stories", "DetailedStories", "SuccessStories", "Donations", "PaymentSettings", "Beneficiaries", "Highlights", "ContactInfo", "ContactSubmissions", "PageMedia", "PageTexts", "StatsCards", "Categories", "RoleManagement", "AuditLogs", "Navbar", "Footer", "WhatsAppCommunity", "AdminProfile"] as TabType[]).map((tab) => {
             const isTabActive = activeTab === tab;
             const pendingCount = tab === "Applications" ? volApps.filter(a => a.status === "Pending" || !a.status).length : 0;
+            const pendingBenCount = tab === "Beneficiaries"
+              ? beneficiariesList.filter((b: any) => (b.verification_status || (b.is_verified ? "Verified" : "Pending")) === "Pending").length
+              : 0;
             const usersCount = tab === "Users" ? usersList.filter(u => u.role === "user" || !u.role).length : 0;
             return (
               <button
@@ -2549,6 +2563,11 @@ export default function AdminPanelPage() {
                 {pendingCount > 0 && (
                   <span className="px-2 py-0.5 bg-red-650 text-white text-[9px] font-black rounded-full shadow-sm animate-bounce">
                     {pendingCount}
+                  </span>
+                )}
+                {pendingBenCount > 0 && (
+                  <span className="px-2 py-0.5 bg-amber-500 text-black text-[9px] font-black rounded-full shadow-sm">
+                    {pendingBenCount} Verify
                   </span>
                 )}
                 {tab === "Users" && usersCount > 0 && (
@@ -3126,31 +3145,140 @@ export default function AdminPanelPage() {
               );
             })()}
 
-            {activeTab === "Beneficiaries" && (
-              <div className="bg-zinc-900/50 border border-zinc-800/60 p-8 rounded-3xl text-left space-y-6">
-                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-6">
-                  <div className="space-y-2 max-w-2xl">
-                    <div className="flex items-center gap-2">
-                      <span className="flex h-2.5 w-2.5 rounded-full bg-emerald-400 animate-pulse" />
-                      <h4 className="text-sm font-black uppercase tracking-wider text-emerald-400">Underprivileged Beneficiaries Control Room</h4>
+            {activeTab === "Beneficiaries" && (() => {
+              const pendingBeneficiaries = beneficiariesList.filter(
+                (b: any) => (b.verification_status || (b.is_verified ? "Verified" : "Pending")) === "Pending"
+              );
+
+              const handleQuickVerifyBeneficiary = async (b: any, status: "Verified" | "Rejected") => {
+                setVerifyingBenId(b.id);
+                try {
+                  const res = await fetch('/api/beneficiaries', {
+                    method: 'PATCH',
+                    headers: getAdminAuthHeaders(),
+                    body: JSON.stringify({ id: b.id, verification_status: status }),
+                  });
+                  const data = await res.json();
+                  if (res.ok && data.success) {
+                    setBeneficiariesList(prev =>
+                      prev.map(item => (item.id === b.id ? { ...item, ...data.item } : item))
+                    );
+                    triggerAlert(
+                      status === "Verified"
+                        ? `Beneficiary "${b.beneficiary_name || b.father_name || `#${b.id}`}" verified!`
+                        : `Beneficiary verification rejected.`
+                    );
+                  } else {
+                    triggerAlert(data.error || "Failed to update beneficiary verification.");
+                  }
+                } catch {
+                  triggerAlert("Error updating beneficiary verification.");
+                } finally {
+                  setVerifyingBenId(null);
+                }
+              };
+
+              return (
+                <div className="space-y-6">
+                  <div className="bg-zinc-900/50 border border-zinc-800/60 p-8 rounded-3xl text-left space-y-6">
+                    <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-6">
+                      <div className="space-y-2 max-w-2xl">
+                        <div className="flex items-center gap-2">
+                          <span className="flex h-2.5 w-2.5 rounded-full bg-emerald-400 animate-pulse" />
+                          <h4 className="text-sm font-black uppercase tracking-wider text-emerald-400">Underprivileged Beneficiaries Control Room</h4>
+                        </div>
+                        <h3 className="text-xl font-bold text-white">Looking for the Underprivileged Beneficiaries Registry?</h3>
+                        <p className="text-xs text-zinc-400 leading-relaxed">
+                          Open the full registry to record new beneficiary profiles, verify volunteer submissions from the Admin&apos;s end, track Aadhaar cards, assign causes, and document distribution photos.
+                        </p>
+                      </div>
+                      <a
+                        href="/admin/beneficiaries"
+                        className="px-6 py-3.5 bg-[#F3A61E] hover:bg-[#d68f12] text-black text-xs font-black uppercase tracking-widest rounded-2xl transition-all cursor-pointer text-center flex items-center justify-center gap-2 shadow-lg hover:shadow-amber-500/10 hover:scale-[1.02] shrink-0"
+                      >
+                        <svg className="h-4 w-4 shrink-0 stroke-[2.5]" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                          <path strokeLinecap="round" strokeLinejoin="round" d="M13 7l5 5m0 0l-5 5m5-5H6" />
+                        </svg>
+                        <span>Open Beneficiaries Room</span>
+                      </a>
                     </div>
-                    <h3 className="text-xl font-bold text-white">Looking for the Underprivileged Beneficiaries Registry?</h3>
-                    <p className="text-xs text-zinc-400 leading-relaxed">
-                      Open the full registry to record new beneficiary profiles, children information, dates of birth, track and upload their Aadhaar identity cards, assign the causes they benefitted from, and document donation distributions with verification images.
-                    </p>
                   </div>
-                  <a
-                    href="/admin/beneficiaries"
-                    className="px-6 py-3.5 bg-[#F3A61E] hover:bg-[#d68f12] text-black text-xs font-black uppercase tracking-widest rounded-2xl transition-all cursor-pointer text-center flex items-center justify-center gap-2 shadow-lg hover:shadow-amber-500/10 hover:scale-[1.02] shrink-0"
-                  >
-                    <svg className="h-4 w-4 shrink-0 stroke-[2.5]" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                      <path strokeLinecap="round" strokeLinejoin="round" d="M13 7l5 5m0 0l-5 5m5-5H6" />
-                    </svg>
-                    <span>Open Beneficiaries Room</span>
-                  </a>
+
+                  {/* Admin-Only Beneficiary Verification Queue */}
+                  <div className="bg-zinc-900/50 border border-zinc-800/60 p-6 rounded-3xl text-left space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-800 pb-3">
+                      <div>
+                        <h4 className="text-sm font-black uppercase tracking-wider text-amber-400 flex items-center gap-2">
+                          <span>⏳ Pending Admin Verification ({pendingBeneficiaries.length})</span>
+                        </h4>
+                        <p className="text-xs text-zinc-400 mt-0.5">
+                          Volunteer-added beneficiaries stay pending until verified here or inside the Beneficiaries Room.
+                        </p>
+                      </div>
+                      <a
+                        href="/admin/beneficiaries"
+                        className="px-3.5 py-2 bg-zinc-800 hover:bg-zinc-700 text-white text-xs font-bold rounded-xl transition-colors"
+                      >
+                        Inspect All in Room ↗
+                      </a>
+                    </div>
+
+                    {pendingBeneficiaries.length === 0 ? (
+                      <p className="text-xs text-emerald-400 font-bold py-4 text-center">
+                        ✅ All beneficiary records are verified! Zero pending approvals.
+                      </p>
+                    ) : (
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                        {pendingBeneficiaries.map((b: any) => {
+                          const displayName = b.beneficiary_name || b.children?.[0]?.name || b.father_name || "Beneficiary";
+                          const isBusy = verifyingBenId === b.id;
+                          return (
+                            <div
+                              key={b.id}
+                              className="p-4 rounded-2xl bg-zinc-950 border border-amber-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                            >
+                              <div className="space-y-1">
+                                <div className="flex items-center gap-2 flex-wrap">
+                                  <span className="font-bold text-white text-sm">{displayName}</span>
+                                  <span className="px-2 py-0.5 rounded bg-amber-500/15 text-amber-400 border border-amber-500/30 text-[10px] font-black">
+                                    ⏳ Pending
+                                  </span>
+                                </div>
+                                <p className="text-[11px] text-zinc-400">
+                                  {b.cause_title || b.cause_type || "Cause"} • 📞 {b.phone || "N/A"}
+                                </p>
+                                <p className="text-[10px] text-blue-400 font-bold">
+                                  Added by {b.added_by_role === "volunteer" ? "Volunteer" : "Admin"}
+                                  {b.added_by_name ? `: ${b.added_by_name}` : b.added_by_email ? `: ${b.added_by_email}` : ""}
+                                </p>
+                              </div>
+                              <div className="flex items-center gap-2 shrink-0">
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() => handleQuickVerifyBeneficiary(b, "Verified")}
+                                  className="px-3.5 py-2 bg-[#1E4D2B] hover:bg-[#15381E] text-white text-xs font-black rounded-xl cursor-pointer disabled:opacity-50"
+                                >
+                                  {isBusy ? "..." : "✓ Verify"}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() => handleQuickVerifyBeneficiary(b, "Rejected")}
+                                  className="px-3 py-2 bg-red-650/20 hover:bg-red-650/35 text-red-400 border border-red-900/40 text-xs font-bold rounded-xl cursor-pointer disabled:opacity-50"
+                                >
+                                  Reject
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
                 </div>
-              </div>
-            )}
+              );
+            })()}
 
             {activeTab === "Highlights" && (
               <table className="min-w-full divide-y divide-zinc-800 text-left">
