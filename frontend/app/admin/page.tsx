@@ -3,6 +3,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { createSession, clearAllSessions, isSessionExpired, verifyServerSession } from '@/lib/session';
 import causesDataFallback from '@/data/causes.json';
+import { exportDonationsPDF, exportDonationsDOC } from '@/lib/report-export';
 
 // Models
 interface Cause {
@@ -594,6 +595,40 @@ export default function AdminPanelPage() {
       });
     return () => { active = false; };
   }, []);
+
+  const handleExportDonationsReport = (format: "pdf" | "doc") => {
+    const list = donations.filter((d) => {
+      const dDate = d.created_at ? new Date(d.created_at) : new Date();
+      if (reportFilterType === "date") {
+        if (reportStartDate) {
+          const start = new Date(reportStartDate);
+          start.setHours(0, 0, 0, 0);
+          if (dDate < start) return false;
+        }
+        if (reportEndDate) {
+          const end = new Date(reportEndDate);
+          end.setHours(23, 59, 59, 999);
+          if (dDate > end) return false;
+        }
+        return true;
+      }
+      const dMonth = dDate.getMonth() + 1;
+      const dYear = dDate.getFullYear();
+      if (reportMonth && dMonth !== parseInt(reportMonth, 10)) return false;
+      if (reportYear && dYear !== parseInt(reportYear, 10)) return false;
+      return true;
+    });
+    const scope =
+      reportFilterType === "date"
+        ? `Period: ${reportStartDate || "All"} to ${reportEndDate || "Today"}`
+        : `Month: ${new Date(2020, parseInt(reportMonth, 10) - 1).toLocaleString("default", { month: "long" })} ${reportYear}`;
+
+    if (format === "pdf") {
+      exportDonationsPDF(list, scope);
+    } else {
+      exportDonationsDOC(list, scope);
+    }
+  };
 
   // Fetch Helper
   const fetchData = async () => {
@@ -3009,19 +3044,33 @@ export default function AdminPanelPage() {
                       )}
                     </div>
 
-                    <div className="flex flex-col sm:flex-row gap-3 pt-2">
+                    <div className="flex flex-col sm:flex-row flex-wrap gap-3 pt-2">
                       <button
                         onClick={() => setIsReportOpen(true)}
-                        className="flex-1 py-3 px-4 bg-[#1E4D2B] hover:bg-[#15381E] text-white text-xs font-black uppercase tracking-wider rounded-xl transition-all cursor-pointer border border-emerald-800/40 text-center flex justify-center items-center gap-2 shadow-sm"
+                        className="flex-1 min-w-[160px] py-3 px-4 bg-[#1E4D2B] hover:bg-[#15381E] text-white text-xs font-black uppercase tracking-wider rounded-xl transition-all cursor-pointer border border-emerald-800/40 text-center flex justify-center items-center gap-2 shadow-sm"
                       >
                         <svg className="h-4 w-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2.5">
                           <path strokeLinecap="round" strokeLinejoin="round" d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z" />
                         </svg>
-                        <span>Print PDF / Report</span>
+                        <span>Preview / Print PDF</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleExportDonationsReport("pdf")}
+                        className="flex-1 min-w-[150px] py-3 px-4 bg-red-650 hover:bg-red-700 text-white text-xs font-black uppercase tracking-wider rounded-xl transition-all cursor-pointer text-center flex justify-center items-center gap-2 shadow-sm"
+                      >
+                        <span>📄 Download PDF</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleExportDonationsReport("doc")}
+                        className="flex-1 min-w-[150px] py-3 px-4 bg-blue-600 hover:bg-blue-700 text-white text-xs font-black uppercase tracking-wider rounded-xl transition-all cursor-pointer text-center flex justify-center items-center gap-2 shadow-sm"
+                      >
+                        <span>📝 Download DOC</span>
                       </button>
                       <a
                         href="/admin/donations"
-                        className="flex-1 py-3 px-4 bg-[#F3A61E] hover:bg-[#d68f12] text-black text-xs font-black uppercase tracking-wider rounded-xl transition-all cursor-pointer text-center flex justify-center items-center gap-2 shadow-sm"
+                        className="flex-1 min-w-[160px] py-3 px-4 bg-[#F3A61E] hover:bg-[#d68f12] text-black text-xs font-black uppercase tracking-wider rounded-xl transition-all cursor-pointer text-center flex justify-center items-center gap-2 shadow-sm"
                       >
                         <svg className="h-4 w-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2.5">
                           <path strokeLinecap="round" strokeLinejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
@@ -7936,9 +7985,23 @@ export default function AdminPanelPage() {
               className="bg-zinc-900 border border-zinc-800 w-full max-w-4xl rounded-3xl overflow-hidden shadow-2xl relative z-10 flex flex-col max-h-[90vh]"
             >
               {/* Header controls inside report viewer */}
-              <div className="flex justify-between items-center bg-zinc-950 px-8 py-4 border-b border-zinc-800">
+              <div className="flex flex-wrap justify-between items-center gap-3 bg-zinc-950 px-8 py-4 border-b border-zinc-800">
                 <h3 className="text-sm font-black uppercase tracking-wider text-zinc-300">Donation Report Document Preview</h3>
-                <div className="flex gap-2">
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleExportDonationsReport("pdf")}
+                    className="px-4 py-2 bg-red-650 hover:bg-red-700 text-white text-xs font-black uppercase tracking-wider rounded-xl cursor-pointer"
+                  >
+                    📄 Download PDF
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleExportDonationsReport("doc")}
+                    className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-black uppercase tracking-wider rounded-xl cursor-pointer"
+                  >
+                    📝 Download DOC
+                  </button>
                   <button
                     onClick={() => window.print()}
                     className="px-5 py-2 bg-emerald-650 hover:bg-emerald-700 text-white text-xs font-black uppercase tracking-wider rounded-xl cursor-pointer"

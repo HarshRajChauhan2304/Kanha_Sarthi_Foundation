@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
 import causesDataFallback from "@/data/causes.json";
 import { verifyServerSession } from "@/lib/session";
+import { exportDonationsPDF, exportDonationsDOC } from "@/lib/report-export";
 
 interface Donation {
   id: number;
@@ -453,6 +454,32 @@ export default function AdminDonations() {
               className="px-5 py-2.5 bg-[#1E4D2B] hover:bg-[#15381E] text-white font-bold text-xs rounded-xl shadow-lg transition-colors cursor-pointer"
             >
               {showForm ? "Close Form" : "Add Transaction"}
+            </button>
+            <button
+              type="button"
+              disabled={filteredDonations.length === 0}
+              onClick={() =>
+                exportDonationsPDF(
+                  filteredDonations,
+                  searchQuery ? `Search: ${searchQuery}` : "All Donors & Donations"
+                )
+              }
+              className="px-4 py-2.5 bg-red-650 hover:bg-red-700 disabled:opacity-40 text-white font-bold text-xs rounded-xl shadow transition-colors cursor-pointer"
+            >
+              📄 Download PDF
+            </button>
+            <button
+              type="button"
+              disabled={filteredDonations.length === 0}
+              onClick={() =>
+                exportDonationsDOC(
+                  filteredDonations,
+                  searchQuery ? `Search: ${searchQuery}` : "All Donors & Donations"
+                )
+              }
+              className="px-4 py-2.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-40 text-white font-bold text-xs rounded-xl shadow transition-colors cursor-pointer"
+            >
+              📝 Download DOC
             </button>
           </div>
         </div>
