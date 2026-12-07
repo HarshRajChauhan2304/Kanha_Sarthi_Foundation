@@ -32,117 +32,227 @@ function getInitials(name: string): string {
   return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
 }
 
+/**
+ * Generates deterministic crisp barcode bar widths/positions from a Volunteer ID string.
+ */
+export function buildBarcodeBars(value: string): { x: number; w: number }[] {
+  const seedStr = (value || "KSF-VOL-001").toUpperCase();
+  const bars: { x: number; w: number }[] = [];
+  let cursor = 2;
+
+  // Guard bars start
+  bars.push({ x: cursor, w: 2 });
+  cursor += 3.5;
+  bars.push({ x: cursor, w: 1.5 });
+  cursor += 4;
+
+  for (let i = 0; i < seedStr.length; i++) {
+    const code = seedStr.charCodeAt(i);
+    for (let bit = 0; bit < 5; bit++) {
+      const isThick = ((code >> bit) & 1) === 1;
+      const barWidth = isThick ? 3.2 : 1.5;
+      const gapWidth = ((code >> ((bit + 2) % 6)) & 1) === 1 ? 2.6 : 1.5;
+      bars.push({ x: cursor, w: barWidth });
+      cursor += barWidth + gapWidth;
+    }
+  }
+
+  // Guard bars end
+  bars.push({ x: cursor, w: 1.5 });
+  cursor += 3.5;
+  bars.push({ x: cursor, w: 2 });
+
+  return bars;
+}
+
 export default function VolunteerIdCard({
   data,
   printId = "volunteer-id-card-print",
 }: VolunteerIdCardProps) {
   const logoSrc = data.logo || "/kanha_logo_round.png";
   const initials = getInitials(data.name);
+  const cardIdText = (data.card_id || "KSF-VOL-001").toUpperCase();
+  const bars = buildBarcodeBars(cardIdText);
+  const totalBarWidth =
+    bars.length > 0 ? bars[bars.length - 1].x + bars[bars.length - 1].w + 2 : 180;
 
   return (
     <div
       id={printId}
-      className="w-[340px] max-w-full mx-auto rounded-[22px] overflow-hidden bg-white text-gray-900 shadow-2xl border-2 border-[#1E4D2B] select-none"
-      style={{ fontFamily: "system-ui, -apple-system, sans-serif" }}
+      className="w-[340px] max-w-full mx-auto rounded-[18px] overflow-hidden bg-white text-gray-900 shadow-2xl border border-gray-300 relative select-none"
+      style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', sans-serif" }}
     >
-      {/* 1. TOP SECTION: NGO LOGO + FOUNDATION TITLE */}
-      <div className="bg-[#1E4D2B] text-white px-4 pt-4 pb-3.5 text-center relative">
-        <div className="flex flex-col items-center gap-1.5">
-          <div className="h-14 w-14 rounded-full bg-white p-1 shadow-md border-2 border-[#F3A61E] flex items-center justify-center overflow-hidden">
-            <img
-              src={logoSrc}
-              alt="Kanha Sarthi Foundation Logo"
-              className="h-full w-full object-contain rounded-full"
-            />
+      {/* Curved Golden-Amber Left & Right Edge Accents (matching reference card) */}
+      <svg
+        viewBox="0 0 340 540"
+        preserveAspectRatio="none"
+        className="absolute inset-0 w-full h-full pointer-events-none z-0"
+        aria-hidden="true"
+      >
+        {/* Left side subtle gold curve */}
+        <path
+          d="M 0,105 Q 16,270 0,435 L 0,105 Z"
+          fill="#F59E0B"
+          opacity="0.9"
+        />
+        {/* Right side prominent gold curve */}
+        <path
+          d="M 340,35 Q 320,275 340,515 L 340,35 Z"
+          fill="#F59E0B"
+          opacity="0.95"
+        />
+        {/* Thin inner forest-green trim curves */}
+        <path
+          d="M 339,55 Q 323,275 339,495"
+          fill="none"
+          stroke="#1E4D2B"
+          strokeWidth="1.5"
+          opacity="0.65"
+        />
+      </svg>
+
+      {/* Card Inner Foreground */}
+      <div className="relative z-10 px-5 pt-3.5 pb-3.5 flex flex-col items-center text-center">
+        {/* 1. TOP HEADER: LOGO + ORGANIZATION NAME + RIBBON BANNER */}
+        <div className="w-full flex flex-col items-center">
+          <div className="flex items-center justify-center gap-2.5 w-full px-1">
+            <div className="h-11 w-11 rounded-full bg-white border border-amber-400 shadow-xs p-0.5 flex items-center justify-center overflow-hidden shrink-0">
+              <img
+                src={logoSrc}
+                alt="Kanha Sarthi Foundation Logo"
+                className="h-full w-full object-contain rounded-full"
+              />
+            </div>
+            <div className="text-left leading-tight">
+              <h3 className="text-[16px] font-black tracking-tight text-[#1E4D2B] uppercase leading-none">
+                KANHA SARTHI
+              </h3>
+              <p className="text-[10.5px] font-bold text-gray-700 tracking-wide mt-0.5">
+                Foundation (Section 8 NGO)
+              </p>
+            </div>
           </div>
-          <div>
-            <h3 className="text-[14px] font-black tracking-wide uppercase leading-tight text-white">
-              KANHA SARTHI FOUNDATION
-            </h3>
-            <p className="text-[9px] font-bold uppercase tracking-[0.2em] text-[#F3A61E] mt-0.5">
-              Official Volunteer Identity Card
+
+          {/* Dark Ribbon Strip */}
+          <div
+            className="mt-1.5 w-[92%] py-0.5 px-3 bg-[#1E4D2B] text-[#FDE68A] text-[9.5px] font-black uppercase tracking-[0.22em] shadow-xs"
+            style={{
+              clipPath: "polygon(0 0, 100% 0, 97% 50%, 100% 100%, 0 100%, 3% 50%)",
+            }}
+          >
+            VOLUNTEER IDENTITY CARD
+          </div>
+          <p className="text-[8.5px] font-bold text-gray-600 mt-0.5">
+            Registered Non-Profit Organization • Serving Humanity
+          </p>
+        </div>
+
+        {/* 2. CIRCULAR VOLUNTEER PHOTO WITH STAGGERED TWO-TONE RING ARCS */}
+        <div className="relative my-3 h-[176px] w-[176px] flex items-center justify-center">
+          <svg
+            viewBox="0 0 200 200"
+            className="absolute inset-0 w-full h-full pointer-events-none"
+            aria-hidden="true"
+          >
+            {/* Top-left & Bottom-right thinner slate/green quarter arcs (radius ~76) */}
+            <path
+              d="M 100 24 A 76 76 0 0 0 24 100"
+              fill="none"
+              stroke="#4B5563"
+              strokeWidth="4.5"
+              strokeLinecap="butt"
+            />
+            <path
+              d="M 176 100 A 76 76 0 0 1 100 176"
+              fill="none"
+              stroke="#4B5563"
+              strokeWidth="4.5"
+              strokeLinecap="butt"
+            />
+
+            {/* Top-right & Bottom-left thick golden-amber stepped quarter arcs (radius ~83) */}
+            <path
+              d="M 100 15 A 85 85 0 0 1 185 100"
+              fill="none"
+              stroke="#F59E0B"
+              strokeWidth="16"
+              strokeLinecap="butt"
+            />
+            <path
+              d="M 15 100 A 85 85 0 0 0 100 185"
+              fill="none"
+              stroke="#F59E0B"
+              strokeWidth="16"
+              strokeLinecap="butt"
+            />
+          </svg>
+
+          {/* Circular Photo Container */}
+          <div className="h-[144px] w-[144px] rounded-full overflow-hidden bg-gray-100 border-2 border-white shadow-inner flex items-center justify-center relative z-10">
+            {data.photo ? (
+              <img
+                src={data.photo}
+                alt={data.name || "Volunteer Photo"}
+                className="h-full w-full object-cover"
+              />
+            ) : (
+              <span className="text-3xl font-black text-[#1E4D2B]">{initials}</span>
+            )}
+          </div>
+        </div>
+
+        {/* 3. BOLD CENTERED VOLUNTEER CREDENTIALS (NAME, ID, ROLE, PHONE, ADDRESS) */}
+        <div className="w-full space-y-0.5 px-2">
+          <h4 className="text-[16px] font-black uppercase tracking-wide text-gray-900 leading-tight">
+            {data.name || "VOLUNTEER NAME"}
+          </h4>
+          <p className="text-[13px] font-extrabold text-gray-900 tracking-wider font-mono">
+            {cardIdText}
+          </p>
+          <p className="text-[13px] font-black uppercase text-[#1E4D2B] tracking-wider">
+            {data.role || "VOLUNTEER"}
+          </p>
+          <div className="pt-1 space-y-0.5 text-[10.5px] text-gray-800 leading-snug">
+            <p className="font-bold">
+              Phone: <span className="font-extrabold">{data.phone || "-"}</span>
+            </p>
+            <p className="font-semibold text-gray-700 line-clamp-2">
+              Address: {data.address || "-"}
             </p>
           </div>
         </div>
-        <div className="absolute bottom-0 left-0 right-0 h-1 bg-[#F3A61E]" />
-      </div>
 
-      {/* 2. VOLUNTEER PHOTO & ROLE */}
-      <div className="px-5 pt-4 pb-3 bg-gradient-to-b from-emerald-50/60 to-white flex flex-col items-center text-center">
-        <div className="h-24 w-24 rounded-2xl overflow-hidden border-[3px] border-[#1E4D2B] shadow-md bg-emerald-50 flex items-center justify-center">
-          {data.photo ? (
-            <img
-              src={data.photo}
-              alt={data.name || "Volunteer Photo"}
-              className="h-full w-full object-cover"
-            />
-          ) : (
-            <span className="text-2xl font-black text-[#1E4D2B]">{initials}</span>
-          )}
+        {/* 4. BARCODE STRIP */}
+        <div className="w-full flex justify-center my-2.5 px-4">
+          <svg
+            viewBox={`0 0 ${totalBarWidth} 38`}
+            className="h-[38px] w-[78%] max-w-[235px]"
+            aria-label={`Barcode ${cardIdText}`}
+          >
+            {bars.map((bar, idx) => (
+              <rect
+                key={idx}
+                x={bar.x}
+                y={0}
+                width={bar.w}
+                height={38}
+                fill="#111827"
+              />
+            ))}
+          </svg>
         </div>
 
-        {/* Role Pill */}
-        <span className="mt-2.5 inline-flex items-center px-3.5 py-1 rounded-full bg-[#1E4D2B] text-[#F3A61E] text-[10px] font-black uppercase tracking-[0.16em] shadow-xs">
-          {data.role || "VOLUNTEER"}
-        </span>
-
-        {/* Volunteer Name prominently displayed */}
-        <h4 className="mt-2 text-base font-black text-gray-900 tracking-tight leading-snug">
-          {data.name || "Volunteer Name"}
-        </h4>
-      </div>
-
-      {/* 3. VOLUNTEER DETAILS: ID, NAME, PHONE NUMBER & ADDRESS */}
-      <div className="px-5 pb-4">
-        <div className="rounded-xl bg-gray-50 border border-gray-200 divide-y divide-gray-200 text-left text-[11px]">
-          <div className="px-3 py-2 flex items-center justify-between gap-2">
-            <span className="text-[9px] font-black uppercase tracking-wider text-gray-500 shrink-0">
-              Volunteer ID
-            </span>
-            <span className="font-mono font-black text-[#1E4D2B] text-xs">
-              {data.card_id || "KSF-VOL-001"}
-            </span>
-          </div>
-          <div className="px-3 py-2 flex items-start justify-between gap-2">
-            <span className="text-[9px] font-black uppercase tracking-wider text-gray-500 shrink-0 mt-0.5">
-              Name
-            </span>
-            <span className="font-bold text-gray-900 text-right leading-tight">
-              {data.name || "-"}
-            </span>
-          </div>
-          <div className="px-3 py-2 flex items-center justify-between gap-2">
-            <span className="text-[9px] font-black uppercase tracking-wider text-gray-500 shrink-0">
-              Phone No.
-            </span>
-            <span className="font-bold text-gray-900">
-              {data.phone || "-"}
-            </span>
-          </div>
-          <div className="px-3 py-2 flex items-start justify-between gap-2">
-            <span className="text-[9px] font-black uppercase tracking-wider text-gray-500 shrink-0 mt-0.5">
-              Address
-            </span>
-            <span className="font-semibold text-gray-700 text-right leading-snug">
-              {data.address || "-"}
-            </span>
-          </div>
+        {/* 5. BOTTOM NGO FOOTER: NGO ADDRESS, EMAIL & WEBSITE */}
+        <div className="w-full pt-1.5 border-t border-gray-200 px-1 space-y-0.5 text-[9px] text-gray-800 leading-tight font-medium">
+          <p className="font-semibold text-gray-800">
+            {data.ngo_address || "G 96, Block G, Gamma 2, Greater Noida, U.P., India"}
+          </p>
+          <p className="text-gray-700 break-all">
+            Email : <span className="font-semibold">{data.ngo_email || "kanhasarthifoundation223@gmail.com"}</span>
+            {" | "}
+            Website : <span className="font-bold text-[#1E4D2B]">{data.website || "kanhafoundation.org"}</span>
+          </p>
         </div>
-      </div>
-
-      {/* 4. BOTTOM NGO FOOTER: NGO ADDRESS, EMAIL & WEBSITE NAME */}
-      <div className="bg-[#15381E] text-white px-4 py-3 text-center space-y-1 border-t-2 border-[#F3A61E]">
-        <p className="text-[9px] text-emerald-100 leading-snug">
-          <span className="font-black text-[#F3A61E] uppercase">NGO Address: </span>
-          {data.ngo_address || "G 96, Block G, Gamma 2, Greater Noida, U.P., India"}
-        </p>
-        <p className="text-[9px] text-emerald-100 break-all">
-          <span className="font-black text-[#F3A61E] uppercase">Email: </span>
-          {data.ngo_email || "kanhasarthifoundation223@gmail.com"}
-        </p>
-        <p className="text-[9.5px] font-black tracking-wide text-[#F3A61E]">
-          🌐 {data.website || "kanhafoundation.org"}
-        </p>
       </div>
     </div>
   );
