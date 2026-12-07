@@ -548,8 +548,9 @@ function renderCurvedSideDecorDataUrl(widthPx = 680, heightPx = 1100): string | 
 }
 
 export async function exportVolunteerIdCardPDF(data: VolunteerIdCardExportData): Promise<void> {
-  const cardWidth = 92;
-  const cardHeight = 134;
+  // Standard CR80 / ISO 7810 ID-1 Portrait Size: 54mm x 85.6mm
+  const cardWidth = 54;
+  const cardHeight = 85.6;
   const doc = new jsPDF({
     orientation: 'portrait',
     unit: 'mm',
@@ -561,7 +562,7 @@ export async function exportVolunteerIdCardPDF(data: VolunteerIdCardExportData):
     loadImageElement(data.photo),
   ]);
 
-  const bgDataUrl = renderCurvedSideDecorDataUrl(660, 960);
+  const bgDataUrl = renderCurvedSideDecorDataUrl(540, 856);
   const logoResult = renderLogoRectDataUrl(logoImg);
   const framedPhotoDataUrl = renderFramedVolunteerPhotoDataUrl(photoImg, data.name);
 
@@ -575,174 +576,173 @@ export async function exportVolunteerIdCardPDF(data: VolunteerIdCardExportData):
 
   // Outer thin card outline
   doc.setDrawColor(209, 213, 219);
-  doc.setLineWidth(0.4);
-  doc.rect(0.5, 0.5, cardWidth - 1, cardHeight - 1);
+  doc.setLineWidth(0.25);
+  doc.rect(0.3, 0.3, cardWidth - 0.6, cardHeight - 0.6);
 
-  // 1. TOP FULL-WIDTH RECTANGLE LOGO (NO TOP/BOTTOM/SIDE SPACE)
+  // 1. TOP FULL-WIDTH RECTANGLE LOGO -> SECTION 8 REGISTERED NGO -> AUTO-SIZED GREEN BELT
   const hasCustomHeaderText = Boolean(
     (data.org_title && data.org_title.trim()) ||
       (data.org_subtitle && data.org_subtitle.trim())
   );
 
-  let logoBottomY = 25.5;
+  let logoBottomY = 15.2;
 
   if (hasCustomHeaderText) {
     if (logoResult) {
-      const boxH = 12;
-      const boxW = Math.min(32, boxH * logoResult.aspect);
-      doc.addImage(logoResult.dataUrl, 'PNG', 8, 2.5, boxW, boxH);
+      const boxH = 7.8;
+      const boxW = Math.min(20, boxH * logoResult.aspect);
+      doc.addImage(logoResult.dataUrl, 'PNG', 4, 1.5, boxW, boxH);
     }
-    const textX = logoResult ? Math.min(44, 10 + Math.min(32, 12 * logoResult.aspect)) : 14;
+    const textX = logoResult ? Math.min(26, 5.5 + Math.min(20, 7.8 * logoResult.aspect)) : 8;
     if (data.org_title) {
       doc.setTextColor(30, 77, 43);
       doc.setFont('helvetica', 'bold');
-      doc.setFontSize(11.5);
-      doc.text(stripNonAsciiForPdf(data.org_title), textX, 7.8, { maxWidth: cardWidth - textX - 8 });
+      doc.setFontSize(7.4);
+      doc.text(stripNonAsciiForPdf(data.org_title), textX, 5.0, { maxWidth: cardWidth - textX - 4 });
     }
     if (data.org_subtitle) {
       doc.setTextColor(55, 65, 81);
       doc.setFont('helvetica', 'bold');
-      doc.setFontSize(7.2);
-      doc.text(stripNonAsciiForPdf(data.org_subtitle), textX, 12.2, { maxWidth: cardWidth - textX - 8 });
+      doc.setFontSize(4.8);
+      doc.text(stripNonAsciiForPdf(data.org_subtitle), textX, 7.8, { maxWidth: cardWidth - textX - 4 });
     }
-    logoBottomY = 16.5;
+    logoBottomY = 10.5;
   } else if (logoResult) {
-    // Full edge-to-edge width (90mm out of 92mm) with zero vertical waste
-    const maxW = cardWidth - 2;
-    const maxH = 26;
+    const maxW = cardWidth - 1.6;
+    const maxH = 15.5;
     let drawW = maxW;
     let drawH = maxW / logoResult.aspect;
     if (drawH > maxH) {
       drawH = maxH;
       drawW = maxH * logoResult.aspect;
     }
-    const logoY = 1.2;
+    const logoY = 0.8;
     doc.addImage(logoResult.dataUrl, 'PNG', (cardWidth - drawW) / 2, logoY, drawW, drawH);
     logoBottomY = logoY + drawH;
   } else {
     doc.setTextColor(30, 77, 43);
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(12.5);
-    doc.text('KANHA SARTHI FOUNDATION', cardWidth / 2, 12, { align: 'center' });
-    logoBottomY = 17;
+    doc.setFontSize(8);
+    doc.text('KANHA SARTHI FOUNDATION', cardWidth / 2, 8.5, { align: 'center' });
+    logoBottomY = 11.5;
   }
 
   // Step 2: Section 8 Registered NGO (directly below logo)
-  const taglineY = logoBottomY + 2.4;
+  const taglineY = logoBottomY + 1.9;
   const taglineText = stripNonAsciiForPdf(
     data.tagline_text !== undefined ? data.tagline_text : 'Section 8 Registered NGO'
   );
   if (taglineText) {
     doc.setTextColor(55, 65, 81);
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(7.2);
-    doc.text(taglineText, cardWidth / 2, taglineY, { align: 'center', maxWidth: cardWidth - 14 });
+    doc.setFontSize(4.8);
+    doc.text(taglineText, cardWidth / 2, taglineY, { align: 'center', maxWidth: cardWidth - 8 });
   }
 
-  // Step 3: Dynamic Green belt whose width & height grow automatically with text
-  const beltY = taglineText ? taglineY + 1.8 : logoBottomY + 1.5;
+  // Step 3: Dynamic Green Belt (width & height scale cleanly to text)
+  const beltY = taglineText ? taglineY + 1.2 : logoBottomY + 1.0;
   const ribbonText = stripNonAsciiForPdf(
     data.ribbon_text !== undefined ? data.ribbon_text : 'IDENTITY CARD'
   ).toUpperCase();
   let beltH = 0;
   if (ribbonText) {
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(7.3);
-    const maxTextW = cardWidth - 18;
+    doc.setFontSize(4.9);
+    const maxTextW = cardWidth - 11;
     const ribbonLines: string[] = doc.splitTextToSize(ribbonText, maxTextW);
     const widestLineW = ribbonLines.reduce((m, line) => Math.max(m, doc.getTextWidth(line)), 0);
-    const beltW = Math.min(cardWidth - 8, Math.max(48, widestLineW + 14));
-    beltH = Math.max(5.0, ribbonLines.length * 3.5 + 1.8);
+    const beltW = Math.min(cardWidth - 5, Math.max(30, widestLineW + 9));
+    beltH = Math.max(3.4, ribbonLines.length * 2.5 + 1.1);
     const beltX = (cardWidth - beltW) / 2;
 
     doc.setFillColor(30, 77, 43);
     doc.rect(beltX, beltY, beltW, beltH, 'F');
     doc.setTextColor(253, 230, 138);
     ribbonLines.forEach((line, idx) => {
-      doc.text(line, cardWidth / 2, beltY + 3.4 + idx * 3.5, { align: 'center' });
+      doc.text(line, cardWidth / 2, beltY + 2.3 + idx * 2.5, { align: 'center' });
     });
   }
 
-  // 2. CIRCULAR PHOTO WITH STAGGERED TWO-TONE RING ARCS (COMPACT SIZE)
-  const ringSize = 39;
+  // 2. CIRCULAR PHOTO WITH STAGGERED TWO-TONE RING ARCS
+  const ringSize = 24;
   const ringX = (cardWidth - ringSize) / 2;
-  const ringY = beltY + (ribbonText ? beltH + 2.0 : 3.0);
+  const ringY = beltY + (ribbonText ? beltH + 1.6 : 2.0);
   if (framedPhotoDataUrl) {
     doc.addImage(framedPhotoDataUrl, 'PNG', ringX, ringY, ringSize, ringSize);
   }
 
-  // 3. BOLD CENTERED DETAILS: NAME, ID, ROLE, PHONE, ADDRESS (COMPACT STACK)
+  // 3. BOLD CENTERED DETAILS: NAME, ID, ROLE, PHONE, ADDRESS
   const cardIdText = stripNonAsciiForPdf(data.card_id || 'KSF-001').toUpperCase();
   const cleanName = stripNonAsciiForPdf(data.name || 'MEMBER NAME').toUpperCase();
   const cleanRole = stripNonAsciiForPdf(data.role || 'VOLUNTEER').toUpperCase();
-  const detailsStartY = ringY + ringSize + 5.2;
+  const detailsStartY = ringY + ringSize + 3.6;
 
   doc.setTextColor(17, 24, 39);
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(11.2);
-  doc.text(cleanName, cardWidth / 2, detailsStartY, { align: 'center', maxWidth: 78 });
+  doc.setFontSize(7.8);
+  doc.text(cleanName, cardWidth / 2, detailsStartY, { align: 'center', maxWidth: 46 });
 
   if (cardIdText) {
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(9.2);
-    doc.text(cardIdText, cardWidth / 2, detailsStartY + 4.8, { align: 'center' });
+    doc.setFontSize(6.2);
+    doc.text(cardIdText, cardWidth / 2, detailsStartY + 3.2, { align: 'center' });
   }
 
   if (cleanRole) {
     doc.setTextColor(30, 77, 43);
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(9.2);
-    doc.text(cleanRole, cardWidth / 2, detailsStartY + 9.6, { align: 'center' });
+    doc.setFontSize(6.2);
+    doc.text(cleanRole, cardWidth / 2, detailsStartY + 6.4, { align: 'center' });
   }
 
   if (data.phone) {
     doc.setTextColor(31, 41, 55);
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(7.8);
-    doc.text(stripNonAsciiForPdf(data.phone), cardWidth / 2, detailsStartY + 14.5, {
+    doc.setFontSize(5.2);
+    doc.text(stripNonAsciiForPdf(data.phone), cardWidth / 2, detailsStartY + 9.6, {
       align: 'center',
-      maxWidth: 78,
+      maxWidth: 46,
     });
   }
 
   if (data.address) {
     doc.setFont('helvetica', 'normal');
-    doc.setFontSize(7.2);
+    doc.setFontSize(4.8);
     doc.setTextColor(55, 65, 81);
-    const volAddrLines = doc.splitTextToSize(stripNonAsciiForPdf(data.address), 74);
-    doc.text(volAddrLines.slice(0, 2), cardWidth / 2, detailsStartY + 19.2, { align: 'center' });
+    const volAddrLines = doc.splitTextToSize(stripNonAsciiForPdf(data.address), 45);
+    doc.text(volAddrLines.slice(0, 2), cardWidth / 2, detailsStartY + 12.6, { align: 'center' });
   }
 
   // 4. BOTTOM NGO FOOTER: ADDRESS -> NEXT LINE EMAIL ID -> NEXT LINE WEBSITE LINK
   doc.setDrawColor(229, 231, 235);
-  doc.setLineWidth(0.3);
-  doc.line(9, 112.5, cardWidth - 9, 112.5);
+  doc.setLineWidth(0.2);
+  doc.line(5, 72.2, cardWidth - 5, 72.2);
 
   if (data.ngo_address) {
     doc.setTextColor(31, 41, 55);
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(6.5);
-    const ngoAddrLines = doc.splitTextToSize(stripNonAsciiForPdf(data.ngo_address), 76);
-    doc.text(ngoAddrLines.slice(0, 2), cardWidth / 2, 116.8, { align: 'center' });
+    doc.setFontSize(4.4);
+    const ngoAddrLines = doc.splitTextToSize(stripNonAsciiForPdf(data.ngo_address), 46);
+    doc.text(ngoAddrLines.slice(0, 2), cardWidth / 2, 74.9, { align: 'center' });
   }
 
   if (data.ngo_email) {
     doc.setFont('helvetica', 'normal');
-    doc.setFontSize(6.5);
+    doc.setFontSize(4.4);
     doc.setTextColor(55, 65, 81);
-    doc.text(stripNonAsciiForPdf(data.ngo_email), cardWidth / 2, 125.0, {
+    doc.text(stripNonAsciiForPdf(data.ngo_email), cardWidth / 2, 80.1, {
       align: 'center',
-      maxWidth: 80,
+      maxWidth: 48,
     });
   }
 
   if (data.website) {
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(6.8);
+    doc.setFontSize(4.7);
     doc.setTextColor(30, 77, 43);
-    doc.text(stripNonAsciiForPdf(data.website), cardWidth / 2, 129.8, {
+    doc.text(stripNonAsciiForPdf(data.website), cardWidth / 2, 83.2, {
       align: 'center',
-      maxWidth: 80,
+      maxWidth: 48,
     });
   }
 

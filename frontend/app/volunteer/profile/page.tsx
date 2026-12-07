@@ -1491,6 +1491,10 @@ export default function VolunteerProfilePage() {
           <div className="fixed inset-0 z-50 overflow-y-auto bg-black/85 backdrop-blur-sm flex flex-col items-center justify-center p-4">
             <style>{`
               @media print {
+                @page {
+                  size: 54mm 85.6mm;
+                  margin: 0;
+                }
                 body * {
                   visibility: hidden;
                 }
@@ -1499,9 +1503,13 @@ export default function VolunteerProfilePage() {
                 }
                 #volunteer-own-id-card-print {
                   position: fixed;
-                  left: 50%;
-                  top: 50%;
-                  transform: translate(-50%, -50%);
+                  left: 0;
+                  top: 0;
+                  width: 54mm !important;
+                  height: 85.6mm !important;
+                  min-height: 85.6mm !important;
+                  margin: 0 !important;
+                  border-radius: 0 !important;
                   z-index: 99999;
                   box-shadow: none !important;
                 }

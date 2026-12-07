@@ -2660,6 +2660,12 @@ export default function AdminPanelPage() {
                 Add {activeTab === "Users" ? "User" : activeTab === "Blogs" ? "Blog" : activeTab === "Highlights" ? (highlightSubTab === "directors" ? "Director" : "Volunteer") : activeTab === "Tasks" ? "Volunteer Task" : activeTab === "StarVolunteers" ? "Star Volunteer" : activeTab === "PageMedia" ? "Banner/Media Setting" : activeTab === "PageTexts" ? "Text Setting" : activeTab === "Categories" ? "Category" : activeTab === "ContactInfo" ? "Contact Card" : activeTab === "RoleManagement" ? "User Account" : activeTab.substring(0, activeTab.length - 1)}
               </button>
             )}
+            <a
+              href="/admin/id-card"
+              className="px-4 py-2.5 bg-[#F3A61E] hover:bg-[#d68f12] text-black text-xs font-black uppercase tracking-wider rounded-full transition-all flex items-center gap-1.5 shadow"
+            >
+              🆔 ID Card Studio
+            </a>
             <button
               onClick={handleSeedDB}
               disabled={isSeeding}
@@ -3723,12 +3729,18 @@ export default function AdminPanelPage() {
                       </p>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
+                      <a
+                        href="/admin/id-card"
+                        className="px-3.5 py-1.5 rounded-xl bg-[#F3A61E] hover:bg-[#d68f12] text-black text-xs font-black transition-colors"
+                      >
+                        🆔 Open ID Card Studio Page ↗
+                      </a>
                       <button
                         type="button"
                         onClick={() => handleOpenIdCardModal(null)}
-                        className="px-3.5 py-1.5 rounded-xl bg-[#F3A61E] hover:bg-[#d68f12] text-black text-xs font-black cursor-pointer transition-colors"
+                        className="px-3.5 py-1.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-amber-300 border border-zinc-700 text-xs font-black cursor-pointer transition-colors"
                       >
-                        🆔 Generate Founder / Custom ID Card
+                        ⚡ Quick Founder ID Modal
                       </button>
                       <button
                         type="button"
@@ -5051,13 +5063,21 @@ export default function AdminPanelPage() {
                       <h3 className="text-lg font-bold text-white">Admin Profile Settings</h3>
                       <p className="text-xs text-zinc-400 mt-1">Manage your administrative credentials, email, and display avatar.</p>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => handleOpenIdCardModal(null)}
-                      className="px-4 py-2 rounded-xl bg-[#F3A61E] hover:bg-[#d68f12] text-black text-xs font-black uppercase tracking-wider cursor-pointer shadow-md transition-colors"
-                    >
-                      🆔 Generate Founder / Admin ID Card
-                    </button>
+                    <div className="flex flex-wrap gap-2">
+                      <a
+                        href="/admin/id-card"
+                        className="px-4 py-2 rounded-xl bg-[#F3A61E] hover:bg-[#d68f12] text-black text-xs font-black uppercase tracking-wider shadow-md transition-colors"
+                      >
+                        🆔 Open ID Card Page ↗
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() => handleOpenIdCardModal(null)}
+                        className="px-4 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-white text-xs font-bold uppercase tracking-wider cursor-pointer transition-colors"
+                      >
+                        ⚡ Quick Modal
+                      </button>
+                    </div>
                   </div>
 
                   {/* Profile Photo Uploader */}
@@ -8794,6 +8814,10 @@ export default function AdminPanelPage() {
           <div className="fixed inset-0 z-50 overflow-y-auto bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
             <style>{`
               @media print {
+                @page {
+                  size: 54mm 85.6mm;
+                  margin: 0;
+                }
                 body * {
                   visibility: hidden;
                 }
@@ -8802,9 +8826,13 @@ export default function AdminPanelPage() {
                 }
                 #admin-volunteer-id-card-print {
                   position: fixed;
-                  left: 50%;
-                  top: 50%;
-                  transform: translate(-50%, -50%);
+                  left: 0;
+                  top: 0;
+                  width: 54mm !important;
+                  height: 85.6mm !important;
+                  min-height: 85.6mm !important;
+                  margin: 0 !important;
+                  border-radius: 0 !important;
                   z-index: 99999;
                   box-shadow: none !important;
                 }
@@ -8982,372 +9010,6 @@ export default function AdminPanelPage() {
                           className="px-2.5 py-2 bg-zinc-900 hover:bg-zinc-800 text-amber-400 border border-zinc-800 rounded-xl font-bold cursor-pointer shrink-0"
                           title="Use Default Foundation Logo"
                         >
-                          Default Logo
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <div>
-                        <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-wider mb-1">
-                          Header Title <span className="font-normal text-zinc-500">(optional)</span>
-                        </label>
-                        <input
-                          type="text"
-                          value={idCardData.org_title ?? ""}
-                          onChange={(e) => setIdCardData((p) => ({ ...p, org_title: e.target.value }))}
-                          placeholder="Leave blank if logo has text"
-                          className="w-full px-3 py-2 bg-zinc-950 border border-zinc-800 rounded-xl text-white focus:outline-none focus:ring-1 focus:ring-[#52c47c]"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-wider mb-1">
-                          Header Subtitle <span className="font-normal text-zinc-500">(optional)</span>
-                        </label>
-                        <input
-                          type="text"
-                          value={idCardData.org_subtitle ?? ""}
-                          onChange={(e) => setIdCardData((p) => ({ ...p, org_subtitle: e.target.value }))}
-                          placeholder="e.g. Section 8 NGO"
-                          className="w-full px-3 py-2 bg-zinc-950 border border-zinc-800 rounded-xl text-white focus:outline-none focus:ring-1 focus:ring-[#52c47c]"
-                        />
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <div>
-                        <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-wider mb-1">
-                          Green Belt Text
-                        </label>
-                        <input
-                          type="text"
-                          value={idCardData.ribbon_text ?? ""}
-                          onChange={(e) => setIdCardData((p) => ({ ...p, ribbon_text: e.target.value }))}
-                          placeholder="IDENTITY CARD"
-                          className="w-full px-3 py-2 bg-zinc-950 border border-zinc-800 rounded-xl text-white focus:outline-none focus:ring-1 focus:ring-[#52c47c]"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-wider mb-1">
-                          NGO Registration Text (Above Green Belt)
-                        </label>
-                        <input
-                          type="text"
-                          value={idCardData.tagline_text ?? ""}
-                          onChange={(e) => setIdCardData((p) => ({ ...p, tagline_text: e.target.value }))}
-                          placeholder="Section 8 Registered NGO"
-                          className="w-full px-3 py-2 bg-zinc-950 border border-zinc-800 rounded-xl text-white focus:outline-none focus:ring-1 focus:ring-[#52c47c]"
-                        />
-                      </div>
-                    </div>
-
-                    <p className="text-[10px] font-black uppercase tracking-wider text-[#F3A61E] pt-1">
-                      Bottom NGO Footer Details
-                    </p>
-                    <div>
-                      <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-wider mb-1">
-                        NGO Address (Bottom)
-                      </label>
-                      <input
-                        type="text"
-                        value={idCardData.ngo_address}
-                        onChange={(e) => setIdCardData((p) => ({ ...p, ngo_address: e.target.value }))}
-                        className="w-full px-3 py-2 bg-zinc-950 border border-zinc-800 rounded-xl text-white focus:outline-none focus:ring-1 focus:ring-[#52c47c]"
-                      />
-                    </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <div>
-                        <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-wider mb-1">
-                          NGO Email
-                        </label>
-                        <input
-                          type="email"
-                          value={idCardData.ngo_email}
-                          onChange={(e) => setIdCardData((p) => ({ ...p, ngo_email: e.target.value }))}
-                          className="w-full px-3 py-2 bg-zinc-950 border border-zinc-800 rounded-xl text-white focus:outline-none focus:ring-1 focus:ring-[#52c47c]"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-wider mb-1">
-                          Website Name
-                        </label>
-                        <input
-                          type="text"
-                          value={idCardData.website}
-                          onChange={(e) => setIdCardData((p) => ({ ...p, website: e.target.value }))}
-                          className="w-full px-3 py-2 bg-zinc-950 border border-zinc-800 rounded-xl text-white focus:outline-none focus:ring-1 focus:ring-[#52c47c]"
-                        />
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Right Live ID Card Preview */}
-                <div className="flex flex-col items-center justify-center bg-zinc-950/70 border border-zinc-800 rounded-2xl p-5">
-                  <span className="no-print text-[10px] font-black uppercase tracking-widest text-zinc-400 mb-3">
-                    Live Identity Card Preview
-                  </span>
-                  <VolunteerIdCard data={idCardData} printId="admin-volunteer-id-card-print" />
-                </div>
-              </div>
-
-              {/* Action Footer */}
-              <div className="no-print flex flex-wrap justify-end gap-2.5 pt-5 mt-5 border-t border-zinc-800">
-                <button
-                  type="button"
-                  onClick={() => setIsIdCardModalOpen(false)}
-                  className="px-4 py-2.5 bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-xs font-bold rounded-xl cursor-pointer"
-                >
-                  Close
-                </button>
-                <button
-                  type="button"
-                  onClick={() => window.print()}
-                  className="px-4 py-2.5 bg-zinc-700 hover:bg-zinc-600 text-white text-xs font-bold rounded-xl cursor-pointer"
-                >
-                  🖨️ Print ID Card
-                </button>
-                <button
-                  type="button"
-                  disabled={isIdCardPdfBusy}
-                  onClick={handleDownloadIdCardPdf}
-                  className="px-4 py-2.5 bg-red-650 hover:bg-red-700 disabled:opacity-50 text-white text-xs font-black rounded-xl cursor-pointer"
-                >
-                  {isIdCardPdfBusy ? "Generating PDF..." : "📄 Download ID Card PDF"}
-                </button>
-                {idCardVol && (
-                  <button
-                    type="button"
-                    disabled={isIdCardSaving}
-                    onClick={handleSaveIdCard}
-                    className="px-5 py-2.5 bg-[#1E4D2B] hover:bg-[#15381E] disabled:opacity-50 text-white text-xs font-black rounded-xl cursor-pointer shadow-md"
-                  >
-                    {isIdCardSaving ? "Issuing..." : "✅ Issue & Save to Volunteer"}
-                  </button>
-                )}
-              </div>
-            </motion.div>
-          </div>
-        )}
-      </AnimatePresence>
-
-      {/* Generate Identity Card Modal Overlay (Founder / Team / Volunteer) */}
-      <AnimatePresence>
-        {isIdCardModalOpen && (
-          <div className="fixed inset-0 z-50 overflow-y-auto bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-            <style>{`
-              @media print {
-                body * {
-                  visibility: hidden;
-                }
-                #admin-volunteer-id-card-print, #admin-volunteer-id-card-print * {
-                  visibility: visible;
-                }
-                #admin-volunteer-id-card-print {
-                  position: fixed;
-                  left: 50%;
-                  top: 50%;
-                  transform: translate(-50%, -50%);
-                  z-index: 99999;
-                  box-shadow: none !important;
-                }
-                .no-print {
-                  display: none !important;
-                }
-              }
-            `}</style>
-            <div className="fixed inset-0 no-print" onClick={() => setIsIdCardModalOpen(false)} />
-
-            <motion.div
-              initial={{ opacity: 0, scale: 0.95 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.95 }}
-              className="border border-zinc-800 text-white rounded-3xl p-6 sm:p-8 max-w-4xl w-full shadow-2xl relative text-left z-10 max-h-[92vh] overflow-y-auto"
-              style={{ backgroundColor: "#141916" }}
-            >
-              <button
-                type="button"
-                onClick={() => setIsIdCardModalOpen(false)}
-                className="no-print absolute top-5 right-5 text-zinc-400 hover:text-white p-1 rounded-full cursor-pointer"
-              >
-                <svg className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2.5">
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
-                </svg>
-              </button>
-
-              <div className="no-print border-b border-zinc-800 pb-3 mb-5">
-                <h3 className="text-lg font-black text-white flex items-center gap-2">
-                  <span>🆔 Identity Card Generator (Founder / Team / Volunteer)</span>
-                </h3>
-                <p className="text-xs text-zinc-400 mt-1">
-                  Edit any text, role, ID, photo, or logo for <span className="font-bold text-white">{idCardData.name || "Member"}</span>, then download PDF or print.
-                </p>
-              </div>
-
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
-                {/* Left Editor Form */}
-                <div className="no-print space-y-3.5 text-xs">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-wider mb-1">
-                        Volunteer Role
-                      </label>
-                      <input
-                        type="text"
-                        value={idCardData.role}
-                        onChange={(e) => setIdCardData((p) => ({ ...p, role: e.target.value }))}
-                        placeholder="e.g. VOLUNTEER"
-                        className="w-full px-3 py-2 bg-zinc-950 border border-zinc-800 rounded-xl text-white focus:outline-none focus:ring-1 focus:ring-[#52c47c]"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-wider mb-1">
-                        Volunteer ID
-                      </label>
-                      <input
-                        type="text"
-                        value={idCardData.card_id}
-                        onChange={(e) => setIdCardData((p) => ({ ...p, card_id: e.target.value }))}
-                        placeholder="e.g. KSF-VOL-001"
-                        className="w-full px-3 py-2 bg-zinc-950 border border-zinc-800 rounded-xl font-mono text-[#52c47c] focus:outline-none focus:ring-1 focus:ring-[#52c47c]"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-wider mb-1">
-                        Volunteer Name
-                      </label>
-                      <input
-                        type="text"
-                        value={idCardData.name}
-                        onChange={(e) => setIdCardData((p) => ({ ...p, name: e.target.value }))}
-                        className="w-full px-3 py-2 bg-zinc-950 border border-zinc-800 rounded-xl text-white focus:outline-none focus:ring-1 focus:ring-[#52c47c]"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-wider mb-1">
-                        Phone Number
-                      </label>
-                      <input
-                        type="text"
-                        value={idCardData.phone}
-                        onChange={(e) => setIdCardData((p) => ({ ...p, phone: e.target.value }))}
-                        className="w-full px-3 py-2 bg-zinc-950 border border-zinc-800 rounded-xl text-white focus:outline-none focus:ring-1 focus:ring-[#52c47c]"
-                      />
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-wider mb-1">
-                      Volunteer Address
-                    </label>
-                    <input
-                      type="text"
-                      value={idCardData.address}
-                      onChange={(e) => setIdCardData((p) => ({ ...p, address: e.target.value }))}
-                      placeholder="Full Residential Address / City"
-                      className="w-full px-3 py-2 bg-zinc-950 border border-zinc-800 rounded-xl text-white focus:outline-none focus:ring-1 focus:ring-[#52c47c]"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-wider mb-1">
-                      Volunteer Photo (URL or Upload)
-                    </label>
-                    <div className="flex gap-2">
-                      <input
-                        type="text"
-                        value={idCardData.photo || ""}
-                        onChange={(e) => setIdCardData((p) => ({ ...p, photo: e.target.value }))}
-                        placeholder="https://..."
-                        className="flex-1 px-3 py-2 bg-zinc-950 border border-zinc-800 rounded-xl text-white focus:outline-none focus:ring-1 focus:ring-[#52c47c]"
-                      />
-                      <input
-                        type="file"
-                        id="idcard-vol-photo-upload"
-                        accept="image/*"
-                        className="hidden"
-                        onChange={(e) =>
-                          handleFileUpload(e, (url) =>
-                            setIdCardData((p) => ({ ...p, photo: url }))
-                          )
-                        }
-                      />
-                      <button
-                        type="button"
-                        onClick={() => document.getElementById('idcard-vol-photo-upload')?.click()}
-                        className="px-3 py-2 bg-zinc-800 hover:bg-zinc-700 text-white rounded-xl font-bold cursor-pointer shrink-0"
-                      >
-                        Upload Pic
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="pt-2 border-t border-zinc-800 space-y-3">
-                    <p className="text-[10px] font-black uppercase tracking-wider text-[#F3A61E]">
-                      Top Logo &amp; Header Texts (All Editable)
-                    </p>
-                    <div>
-                      <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-wider mb-1">
-                        Foundation Logo Pic (Upload or URL)
-                      </label>
-                      <div className="flex flex-wrap gap-2">
-                        <input
-                          type="text"
-                          value={idCardData.logo || ""}
-                          onChange={(e) => setIdCardData((p) => ({ ...p, logo: e.target.value }))}
-                          placeholder="/kanha_id_logo.jpg"
-                          className="flex-1 min-w-[160px] px-3 py-2 bg-zinc-950 border border-zinc-800 rounded-xl text-white focus:outline-none focus:ring-1 focus:ring-[#52c47c]"
-                        />
-                        <input
-                          type="file"
-                          id="idcard-logo-image-upload"
-                          accept="image/*"
-                          className="hidden"
-                          onChange={(e) =>
-                            handleFileUpload(e, (url) =>
-                              setIdCardData((p) => ({ ...p, logo: url }))
-                            )
-                          }
-                        />
-                        <button
-                          type="button"
-                          onClick={() => document.getElementById('idcard-logo-image-upload')?.click()}
-                          className="px-3 py-2 bg-zinc-800 hover:bg-zinc-700 text-white rounded-xl font-bold cursor-pointer shrink-0"
-                        >
-                          Upload Logo Pic
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setIdCardData((p) => ({ ...p, logo: "/kanha_id_logo.jpg" }))}
-                          className="px-2.5 py-2 bg-zinc-900 hover:bg-zinc-800 text-amber-400 border border-zinc-800 rounded-xl font-bold cursor-pointer shrink-0"
-                          title="Use Default Foundation Logo"
-                        >
-                          Default Logo
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <div>
-                        <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-wider mb-1">
-                          Header Title <span className="font-normal text-zinc-500">(optional)</span>
-                        </label>
-                        <input
-                          type="text"
-                          value={idCardData.org_title ?? ""}
-                          onChange={(e) => setIdCardData((p) => ({ ...p, org_title: e.target.value }))}
-                          placeholder="Leave blank if logo has text"
-                          className="w-full px-3 py-2 bg-zinc-950 border border-zinc-800 rounded-xl text-white focus:outline-none focus:ring-1 focus:ring-[#52c47c]"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-wider mb-1">
-                          Header Subtitle <span className="font-normal text-zinc-500">(optional)</span>
-                        </label>
-                        <input
                           type="text"
                           value={idCardData.org_subtitle ?? ""}
                           onChange={(e) => setIdCardData((p) => ({ ...p, org_subtitle: e.target.value }))}

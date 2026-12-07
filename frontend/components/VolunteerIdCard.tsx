@@ -36,6 +36,9 @@ function getInitials(name: string): string {
   return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
 }
 
+/**
+ * Standard CR80 / ISO 7810 ID-1 Portrait Identity Card (54mm x 85.6mm ratio = 1 : 1.585).
+ */
 export default function VolunteerIdCard({
   data,
   printId = "volunteer-id-card-print",
@@ -56,94 +59,95 @@ export default function VolunteerIdCard({
   return (
     <div
       id={printId}
-      className="w-[330px] max-w-full mx-auto rounded-[16px] overflow-hidden bg-white text-gray-900 shadow-2xl border border-gray-300 relative select-none"
+      className="w-[264px] min-h-[418px] max-w-full mx-auto rounded-[14px] overflow-hidden bg-white text-gray-900 shadow-2xl border border-gray-300 relative select-none flex flex-col justify-between"
       style={{ fontFamily: "system-ui, -apple-system, 'Segoe UI', sans-serif" }}
     >
       {/* Curved Golden-Amber Left & Right Edge Accents (below top logo) */}
       <svg
-        viewBox="0 0 330 450"
+        viewBox="0 0 264 418"
         preserveAspectRatio="none"
         className="absolute inset-0 w-full h-full pointer-events-none z-0"
         aria-hidden="true"
       >
         <path
-          d="M 0,108 Q 14,270 0,430 L 0,108 Z"
+          d="M 0,98 Q 11,248 0,400 L 0,98 Z"
           fill="#F59E0B"
           opacity="0.9"
         />
         <path
-          d="M 330,96 Q 312,270 330,442 L 330,96 Z"
+          d="M 264,86 Q 249,248 264,410 L 264,86 Z"
           fill="#F59E0B"
           opacity="0.95"
         />
         <path
-          d="M 329,108 Q 315,270 329,432"
+          d="M 263,98 Q 251,248 263,398"
           fill="none"
           stroke="#1E4D2B"
-          strokeWidth="1.5"
+          strokeWidth="1.2"
           opacity="0.65"
         />
       </svg>
 
-      {/* 1. TOP FULL-WIDTH RECTANGLE LOGO (SOFTER WEIGHT / LESS BOLD) */}
-      <div className="relative z-10 w-full bg-white pt-1 px-1">
-        {hasCustomHeaderText ? (
-          <div className="flex items-center justify-center gap-2 w-full px-2 py-0.5">
-            <div className="h-11 max-w-[125px] flex items-center justify-center overflow-hidden shrink-0">
+      {/* Top Section: Full-width Rectangle Logo + NGO Text + Auto-sized Green Belt */}
+      <div>
+        <div className="relative z-10 w-full bg-white pt-1 px-1">
+          {hasCustomHeaderText ? (
+            <div className="flex items-center justify-center gap-2 w-full px-1.5 py-0.5">
+              <div className="h-9 max-w-[100px] flex items-center justify-center overflow-hidden shrink-0">
+                <img
+                  src={logoSrc}
+                  alt="Kanha Sarthi Foundation Logo"
+                  className="h-full w-auto object-contain opacity-88 brightness-105 contrast-90"
+                />
+              </div>
+              <div className="text-left leading-tight">
+                {data.org_title && (
+                  <h3 className="text-[11.5px] font-bold tracking-tight text-[#1E4D2B] uppercase leading-none">
+                    {data.org_title}
+                  </h3>
+                )}
+                {data.org_subtitle && (
+                  <p className="text-[8.5px] font-semibold text-gray-700 tracking-wide mt-0.5">
+                    {data.org_subtitle}
+                  </p>
+                )}
+              </div>
+            </div>
+          ) : (
+            <div className="w-full">
               <img
                 src={logoSrc}
                 alt="Kanha Sarthi Foundation Logo"
-                className="h-full w-auto object-contain opacity-88 brightness-105 contrast-90"
+                className="w-full h-auto max-h-[76px] object-contain block opacity-88 brightness-105 contrast-90"
               />
             </div>
-            <div className="text-left leading-tight">
-              {data.org_title && (
-                <h3 className="text-[14px] font-bold tracking-tight text-[#1E4D2B] uppercase leading-none">
-                  {data.org_title}
-                </h3>
-              )}
-              {data.org_subtitle && (
-                <p className="text-[9.5px] font-semibold text-gray-700 tracking-wide mt-0.5">
-                  {data.org_subtitle}
-                </p>
-              )}
-            </div>
-          </div>
-        ) : (
-          <div className="w-full">
-            <img
-              src={logoSrc}
-              alt="Kanha Sarthi Foundation Logo"
-              className="w-full h-auto max-h-[96px] object-contain block opacity-88 brightness-105 contrast-90"
-            />
-          </div>
-        )}
-      </div>
+          )}
+        </div>
 
-      {/* Card Inner Foreground (Compact Height) */}
-      <div className="relative z-10 px-4 pt-0.5 pb-2.5 flex flex-col items-center text-center">
-        {/* Section 8 Registered NGO -> Green Belt IDENTITY CARD (Auto-resizes with text length & lines) */}
-        <div className="w-full flex flex-col items-center">
+        <div className="relative z-10 px-3 pt-0.5 flex flex-col items-center text-center">
           {taglineText && (
-            <p className="text-[10px] font-bold text-gray-700 tracking-wide leading-tight">
+            <p className="text-[8.5px] font-bold text-gray-700 tracking-wide leading-tight">
               {taglineText}
             </p>
           )}
 
           {ribbonText && (
             <div
-              className="mt-1 inline-flex items-center justify-center w-auto min-w-[62%] max-w-[96%] px-5 py-1 bg-[#1E4D2B] text-[#FDE68A] text-[10px] font-black uppercase tracking-[0.18em] leading-snug text-center whitespace-normal break-words shadow-xs"
+              className="mt-1 inline-flex items-center justify-center w-auto min-w-[60%] max-w-[96%] px-4 py-0.5 bg-[#1E4D2B] text-[#FDE68A] text-[8.5px] font-black uppercase tracking-[0.16em] leading-snug text-center whitespace-normal break-words shadow-xs"
               style={{
-                clipPath: "polygon(0 0, 100% 0, calc(100% - 7px) 50%, 100% 100%, 0 100%, 7px 50%)",
+                clipPath: "polygon(0 0, 100% 0, calc(100% - 6px) 50%, 100% 100%, 0 100%, 6px 50%)",
               }}
             >
               {ribbonText}
             </div>
           )}
         </div>
+      </div>
 
-        {/* 2. CIRCULAR MEMBER PHOTO WITH STAGGERED TWO-TONE RING ARCS */}
-        <div className="relative my-2 h-[142px] w-[142px] flex items-center justify-center">
+      {/* Middle Section: Photo + Member Details */}
+      <div className="relative z-10 px-3 flex flex-col items-center text-center my-auto py-1.5">
+        {/* Circular Photo with Staggered Two-Tone Ring Arcs */}
+        <div className="relative mb-2 h-[116px] w-[116px] flex items-center justify-center">
           <svg
             viewBox="0 0 200 200"
             className="absolute inset-0 w-full h-full pointer-events-none"
@@ -179,7 +183,7 @@ export default function VolunteerIdCard({
             />
           </svg>
 
-          <div className="h-[116px] w-[116px] rounded-full overflow-hidden bg-gray-100 border-2 border-white shadow-inner flex items-center justify-center relative z-10">
+          <div className="h-[94px] w-[94px] rounded-full overflow-hidden bg-gray-100 border-2 border-white shadow-inner flex items-center justify-center relative z-10">
             {data.photo ? (
               <img
                 src={data.photo}
@@ -187,28 +191,28 @@ export default function VolunteerIdCard({
                 className="h-full w-full object-cover"
               />
             ) : (
-              <span className="text-2xl font-black text-[#1E4D2B]">{initials}</span>
+              <span className="text-xl font-black text-[#1E4D2B]">{initials}</span>
             )}
           </div>
         </div>
 
-        {/* 3. BOLD CENTERED MEMBER DETAILS (NAME, ID, ROLE, PHONE, ADDRESS) */}
-        <div className="w-full space-y-0.5 px-2 pb-1">
-          <h4 className="text-[15.5px] font-black uppercase tracking-wide text-gray-900 leading-tight">
+        {/* Bold Centered Credentials */}
+        <div className="w-full space-y-0.5 px-1">
+          <h4 className="text-[13px] font-black uppercase tracking-wide text-gray-900 leading-tight">
             {data.name || "MEMBER NAME"}
           </h4>
           {cardIdText && (
-            <p className="text-[12.5px] font-extrabold text-gray-900 tracking-wider font-mono leading-tight">
+            <p className="text-[10.5px] font-extrabold text-gray-900 tracking-wider font-mono leading-tight">
               {cardIdText}
             </p>
           )}
           {data.role && (
-            <p className="text-[12.5px] font-black uppercase text-[#1E4D2B] tracking-wider leading-tight">
+            <p className="text-[10.5px] font-black uppercase text-[#1E4D2B] tracking-wider leading-tight">
               {data.role}
             </p>
           )}
           {(data.phone || data.address) && (
-            <div className="pt-0.5 space-y-0.5 text-[10px] text-gray-800 leading-tight">
+            <div className="pt-0.5 space-y-0.5 text-[8.8px] text-gray-800 leading-tight">
               {data.phone && (
                 <p className="font-bold">
                   {data.phone}
@@ -222,25 +226,25 @@ export default function VolunteerIdCard({
             </div>
           )}
         </div>
+      </div>
 
-        {/* 4. BOTTOM NGO FOOTER: ADDRESS -> NEXT LINE EMAIL ID -> NEXT LINE WEBSITE LINK */}
-        <div className="w-full mt-1.5 pt-1.5 border-t border-gray-200 px-1 space-y-0.5 text-[8.8px] text-gray-800 leading-tight">
-          {data.ngo_address && (
-            <div className="font-semibold text-gray-800 block">
-              {data.ngo_address}
-            </div>
-          )}
-          {data.ngo_email && (
-            <div className="font-semibold text-gray-700 break-all block">
-              {data.ngo_email}
-            </div>
-          )}
-          {data.website && (
-            <div className="font-bold text-[#1E4D2B] break-all block">
-              {data.website}
-            </div>
-          )}
-        </div>
+      {/* Bottom NGO Footer: Address -> Next Line Email ID -> Next Line Website Link */}
+      <div className="relative z-10 px-3 pb-2.5 pt-1.5 border-t border-gray-200 mx-2 text-center space-y-0.5 text-[7.6px] text-gray-800 leading-tight">
+        {data.ngo_address && (
+          <div className="font-semibold text-gray-800 block">
+            {data.ngo_address}
+          </div>
+        )}
+        {data.ngo_email && (
+          <div className="font-semibold text-gray-700 break-all block">
+            {data.ngo_email}
+          </div>
+        )}
+        {data.website && (
+          <div className="font-bold text-[#1E4D2B] break-all block">
+            {data.website}
+          </div>
+        )}
       </div>
     </div>
   );
