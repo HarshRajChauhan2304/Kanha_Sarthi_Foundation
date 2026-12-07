@@ -209,9 +209,11 @@ export async function resilientPost({
       supabaseData.motivation = JSON.stringify({
         text: bodyData.motivation || "",
         profile_photo: bodyData.profile_photo || "",
-        gender: bodyData.gender || ""
+        gender: bodyData.gender || "",
+        ...(bodyData.id_card ? { id_card: bodyData.id_card } : {}),
       });
       delete supabaseData.terms_accepted;
+      delete supabaseData.id_card;
     }
 
     let { data, error } = await supabaseAdmin
@@ -283,6 +285,7 @@ export async function resilientPost({
           dbResult.motivation = parsed.text || "";
           dbResult.profile_photo = parsed.profile_photo || "";
           dbResult.gender = parsed.gender || "";
+          if (parsed.id_card) dbResult.id_card = parsed.id_card;
         }
       } catch (e) {}
       dbSucceeded = true;
@@ -340,9 +343,11 @@ export async function resilientPut({
       supabaseData.motivation = JSON.stringify({
         text: bodyData.motivation || "",
         profile_photo: bodyData.profile_photo || "",
-        gender: bodyData.gender || ""
+        gender: bodyData.gender || "",
+        ...(bodyData.id_card ? { id_card: bodyData.id_card } : {}),
       });
       delete supabaseData.terms_accepted;
+      delete supabaseData.id_card;
     }
 
     let { data, error } = await supabaseAdmin
@@ -418,6 +423,7 @@ export async function resilientPut({
           dbResult.motivation = parsed.text || "";
           dbResult.profile_photo = parsed.profile_photo || "";
           dbResult.gender = parsed.gender || "";
+          if (parsed.id_card) dbResult.id_card = parsed.id_card;
         }
       } catch (e) {}
       dbSucceeded = true;

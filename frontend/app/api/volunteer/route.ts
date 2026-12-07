@@ -48,6 +48,7 @@ export async function GET(request: Request) {
             newItem.motivation = parsed.text || "";
             newItem.profile_photo = parsed.profile_photo || item.profile_photo || "";
             newItem.gender = parsed.gender || item.gender || "";
+            if (parsed.id_card) newItem.id_card = parsed.id_card;
           }
         } catch (e) {}
 
@@ -241,7 +242,7 @@ export async function PUT(request: Request) {
 
     const clientIp = getClientIp(request);
     const body = await request.json();
-    const { id, name, email, phone, city, motivation, skills, status, password, profile_photo, gender, dob, terms_accepted, aadhar_number, aadhar_upload_url, internship_duration, certificate_url, certificate_issue_date, internship_start_date, internship_end_date, certificate_text, certificate_signature_name, certificate_signature_title, certificate_seal_text, certificate_signature_image_url, certificate_seal_image_url } = body;
+    const { id, name, email, phone, city, motivation, skills, status, password, profile_photo, gender, dob, terms_accepted, aadhar_number, aadhar_upload_url, internship_duration, certificate_url, certificate_issue_date, internship_start_date, internship_end_date, certificate_text, certificate_signature_name, certificate_signature_title, certificate_seal_text, certificate_signature_image_url, certificate_seal_image_url, id_card } = body;
 
     if (!id || !name || !email || !phone || !city) {
       return NextResponse.json({ success: false, error: "Missing required fields" }, { status: 400 });
@@ -299,6 +300,9 @@ export async function PUT(request: Request) {
       updateBodyData.certificate_seal_text = certificate_seal_text || "";
       updateBodyData.certificate_signature_image_url = certificate_signature_image_url || "";
       updateBodyData.certificate_seal_image_url = certificate_seal_image_url || "";
+      if (id_card !== undefined) {
+        updateBodyData.id_card = id_card;
+      }
     }
 
     const result = await resilientPut({

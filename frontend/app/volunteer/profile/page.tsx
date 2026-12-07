@@ -5,6 +5,8 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { isSessionExpired, clearAllSessions, createSession, verifyServerSession } from "@/lib/session";
 import { compressImage } from '@/lib/compress-image';
 import BirthdayWishModal from "@/components/BirthdayWishModal";
+import VolunteerIdCard, { VolunteerIdCardData } from "@/components/VolunteerIdCard";
+import { exportVolunteerIdCardPDF } from "@/lib/report-export";
 
 interface Volunteer {
   id: number;
@@ -34,6 +36,7 @@ interface Volunteer {
   certificate_seal_text?: string;
   certificate_signature_image_url?: string;
   certificate_seal_image_url?: string;
+  id_card?: VolunteerIdCardData;
 }
 
 const AVAILABLE_SKILLS = [
@@ -101,6 +104,8 @@ export default function VolunteerProfilePage() {
   const [formAadharUploadUrl, setFormAadharUploadUrl] = useState("");
   const [isFormAadharUploading, setIsFormAadharUploading] = useState(false);
   const [isCertModalOpen, setIsCertModalOpen] = useState(false);
+  const [isIdCardModalOpen, setIsIdCardModalOpen] = useState(false);
+  const [isDownloadingIdCard, setIsDownloadingIdCard] = useState(false);
   const [certScale, setCertScale] = useState(1);
   const certContainerRef = useRef<HTMLDivElement>(null);
 
@@ -725,6 +730,27 @@ export default function VolunteerProfilePage() {
                       className="px-4 py-2 bg-[#F3A61E] hover:bg-[#d68f12] text-black font-black uppercase tracking-wider rounded-xl text-xs cursor-pointer shadow-md text-center transition-all"
                     >
                       View & Print Star Cert
+                    </button>
+                  </div>
+                )}
+
+                {/* Admin-Issued Volunteer Identity Card Banner */}
+                {volunteer?.id_card?.issued && (
+                  <div className="bg-emerald-950/30 border border-[#52c47c]/35 p-5 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                    <div>
+                      <h2 className="text-sm font-bold text-white flex items-center gap-1.5">
+                        🆔 Official Volunteer Identity Card
+                      </h2>
+                      <p className="text-xs text-zinc-300 mt-0.5">
+                        ID: <span className="font-mono font-bold text-[#52c47c]">{volunteer.id_card.card_id}</span> • Role: {volunteer.id_card.role}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setIsIdCardModalOpen(true)}
+                      className="px-4 py-2 bg-[#1E4D2B] hover:bg-[#15381E] text-white font-black uppercase tracking-wider rounded-xl text-xs cursor-pointer shadow-md text-center transition-all border border-[#52c47c]/30"
+                    >
+                      View & Download ID Card
                     </button>
                   </div>
                 )}
@@ -1455,6 +1481,68 @@ export default function VolunteerProfilePage() {
                 </button>
               </div>
             </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* Official Volunteer Identity Card Modal */}
+      <AnimatePresence>
+        {isIdCardModalOpen && volunteer?.id_card?.issued && (
+          <div className="fixed inset-0 z-50 overflow-y-auto bg-black/85 backdrop-blur-sm flex flex-col items-center justify-center p-4">
+            <style>{`
+              @media print {
+                body * {
+                  visibility: hidden;
+                }
+                #volunteer-own-id-card-print, #volunteer-own-id-card-print * {
+                  visibility: visible;
+                }
+                #volunteer-own-id-card-print {
+                  position: fixed;
+                  left: 50%;
+                  top: 50%;
+                  transform: translate(-50%, -50%);
+                  z-index: 99999;
+                  box-shadow: none !important;
+                }
+                .no-print {
+                  display: none !important;
+                }
+              }
+            `}</style>
+            <div className="no-print flex flex-wrap justify-center gap-2.5 mb-4">
+              <button
+                type="button"
+                disabled={isDownloadingIdCard}
+                onClick={async () => {
+                  if (!volunteer?.id_card) return;
+                  setIsDownloadingIdCard(true);
+                  try {
+                    await exportVolunteerIdCardPDF(volunteer.id_card);
+                  } finally {
+                    setIsDownloadingIdCard(false);
+                  }
+                }}
+                className="px-4 py-2.5 bg-red-650 hover:bg-red-700 disabled:opacity-50 text-white font-black uppercase tracking-wider rounded-xl text-xs cursor-pointer shadow-lg"
+              >
+                {isDownloadingIdCard ? "Downloading..." : "📄 Download ID Card PDF"}
+              </button>
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="px-4 py-2.5 bg-amber-500 hover:bg-amber-600 text-black font-black uppercase tracking-wider rounded-xl text-xs cursor-pointer shadow-lg"
+              >
+                🖨️ Print ID Card
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsIdCardModalOpen(false)}
+                className="px-4 py-2.5 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-bold uppercase tracking-wider rounded-xl text-xs cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+            <VolunteerIdCard data={volunteer.id_card} printId="volunteer-own-id-card-print" />
           </div>
         )}
       </AnimatePresence>

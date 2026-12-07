@@ -3,7 +3,8 @@ import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { createSession, clearAllSessions, isSessionExpired, verifyServerSession } from '@/lib/session';
 import causesDataFallback from '@/data/causes.json';
-import { exportDonationsPDF } from '@/lib/report-export';
+import { exportDonationsPDF, exportVolunteerIdCardPDF } from '@/lib/report-export';
+import VolunteerIdCard, { VolunteerIdCardData } from '@/components/VolunteerIdCard';
 
 // Models
 interface Cause {
@@ -86,6 +87,7 @@ interface VolunteerApplication {
   certificate_seal_text?: string;
   certificate_signature_image_url?: string;
   certificate_seal_image_url?: string;
+  id_card?: VolunteerIdCardData;
 }
 
 interface PageMediaConfig {
@@ -428,6 +430,24 @@ export default function AdminPanelPage() {
   const [viewingCertVol, setViewingCertVol] = useState<VolunteerApplication | null>(null);
   const [certScale, setCertScale] = useState(1);
   const certContainerRef = useRef<HTMLDivElement>(null);
+
+  // Volunteer Identity Card Generator states (Admin-only)
+  const [isIdCardModalOpen, setIsIdCardModalOpen] = useState(false);
+  const [idCardVol, setIdCardVol] = useState<VolunteerApplication | null>(null);
+  const [idCardData, setIdCardData] = useState<VolunteerIdCardData>({
+    card_id: "",
+    role: "VOLUNTEER",
+    name: "",
+    phone: "",
+    address: "",
+    photo: "",
+    logo: "/kanha_logo_round.png",
+    ngo_address: "G 96, Block G, Gamma 2, Greater Noida, U.P., India",
+    ngo_email: "kanhasarthifoundation223@gmail.com",
+    website: "kanhafoundation.org",
+  });
+  const [isIdCardSaving, setIsIdCardSaving] = useState(false);
+  const [isIdCardPdfBusy, setIsIdCardPdfBusy] = useState(false);
 
   useEffect(() => {
     if (!isViewCertModalOpen) return;
@@ -1954,6 +1974,122 @@ export default function AdminPanelPage() {
       triggerAlert("Error saving certificate.");
     } finally {
       setIsCertSaving(false);
+    }
+  };
+
+  const handleOpenIdCardModal = async (app: VolunteerApplication) => {
+    const existing = app.id_card;
+    const defaultCard: VolunteerIdCardData = {
+      issued: existing?.issued ?? false,
+      card_id: existing?.card_id || `KSF-VOL-${String(app.id).padStart(3, "0")}`,
+      role: existing?.role || "VOLUNTEER",
+      name: existing?.name || app.name || "",
+      phone: existing?.phone || app.phone || "",
+      address: existing?.address || app.city || "",
+      photo: existing?.photo || app.profile_photo || "",
+      logo: existing?.logo || "/kanha_logo_round.png",
+      ngo_address: existing?.ngo_address || "G 96, Block G, Gamma 2, Greater Noida, U.P., India",
+      ngo_email: existing?.ngo_email || "kanhasarthifoundation223@gmail.com",
+      website: existing?.website || "kanhafoundation.org",
+      issued_at: existing?.issued_at,
+    };
+    setIdCardVol(app);
+    setIdCardData(defaultCard);
+    setIsIdCardModalOpen(true);
+
+    // Enrich with latest Foundation Logo & NGO Contact Info when not manually saved yet
+    try {
+      const [navRes, contactRes, footerRes] = await Promise.all([
+        fetch('/api/navbar', { cache: 'no-store' }).catch(() => null),
+        fetch('/api/contact-info', { cache: 'no-store' }).catch(() => null),
+        fetch('/api/footer', { cache: 'no-store' }).catch(() => null),
+      ]);
+
+      let liveLogo = existing?.logo;
+      if (!liveLogo && navRes?.ok) {
+        const navJson = await navRes.json();
+        if (navJson?.logo) liveLogo = navJson.logo;
+      }
+
+      let liveAddress = existing?.ngo_address;
+      let liveEmail = existing?.ngo_email;
+      if (contactRes?.ok) {
+        const contacts = await contactRes.json();
+        if (Array.isArray(contacts)) {
+          if (!liveAddress) {
+            const addrEntry = contacts.find((c: any) => String(c.type || '').toLowerCase() === 'address');
+            if (addrEntry?.value) liveAddress = String(addrEntry.value).replace(/\n+/g, ', ');
+          }
+          if (!liveEmail) {
+            const emailEntry = contacts.find((c: any) => String(c.type || '').toLowerCase() === 'email');
+            if (emailEntry?.value) liveEmail = String(emailEntry.value);
+          }
+        }
+      }
+      if (!liveEmail && footerRes?.ok) {
+        const footerJson = await footerRes.json();
+        if (footerJson?.contact?.email) liveEmail = footerJson.contact.email;
+      }
+
+      setIdCardData((prev) => ({
+        ...prev,
+        logo: liveLogo || prev.logo,
+        ngo_address: liveAddress || prev.ngo_address,
+        ngo_email: liveEmail || prev.ngo_email,
+      }));
+    } catch {}
+  };
+
+  const handleSaveIdCard = async () => {
+    if (!idCardVol) return;
+    setIsIdCardSaving(true);
+    const issuedPayload: VolunteerIdCardData = {
+      ...idCardData,
+      issued: true,
+      issued_at: new Date().toISOString(),
+    };
+    try {
+      const res = await fetch('/api/volunteer', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...idCardVol,
+          profile_photo: idCardData.photo || idCardVol.profile_photo || "",
+          id_card: issuedPayload,
+        }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        triggerAlert(`Identity Card issued & saved for ${idCardData.name}!`);
+        setVolApps((prev) =>
+          prev.map((a) =>
+            a.id === idCardVol.id
+              ? { ...a, profile_photo: idCardData.photo || a.profile_photo, id_card: issuedPayload }
+              : a
+          )
+        );
+        setIdCardData(issuedPayload);
+        fetchData();
+      } else {
+        triggerAlert(data.error || "Failed to save Identity Card.");
+      }
+    } catch (err) {
+      console.error("Error saving ID Card:", err);
+      triggerAlert("Error saving Identity Card.");
+    } finally {
+      setIsIdCardSaving(false);
+    }
+  };
+
+  const handleDownloadIdCardPdf = async () => {
+    setIsIdCardPdfBusy(true);
+    try {
+      await exportVolunteerIdCardPDF(idCardData);
+    } catch (err) {
+      console.error("Error generating ID Card PDF:", err);
+      triggerAlert("Failed to download ID Card PDF.");
+    } finally {
+      setIsIdCardPdfBusy(false);
     }
   };
 
@@ -3807,6 +3943,14 @@ export default function AdminPanelPage() {
                                   Create Certificate
                                 </button>
                               )}
+                              <button
+                                type="button"
+                                onClick={() => handleOpenIdCardModal(app)}
+                                className="px-2.5 py-1 bg-[#F3A61E] hover:bg-[#d68f12] text-black font-black uppercase rounded text-[10px] cursor-pointer shadow-md"
+                                title="Generate, customize, or download Volunteer Identity Card"
+                              >
+                                {app.id_card?.issued ? "🆔 ID Card" : "🆔 Generate ID Card"}
+                              </button>
                             </div>
                           ) : (
                             <button
@@ -8613,6 +8757,514 @@ export default function AdminPanelPage() {
                   </button>
                 </div>
               </form>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* Generate Volunteer Identity Card Modal Overlay */}
+      <AnimatePresence>
+        {isIdCardModalOpen && idCardVol && (
+          <div className="fixed inset-0 z-50 overflow-y-auto bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+            <style>{`
+              @media print {
+                body * {
+                  visibility: hidden;
+                }
+                #admin-volunteer-id-card-print, #admin-volunteer-id-card-print * {
+                  visibility: visible;
+                }
+                #admin-volunteer-id-card-print {
+                  position: fixed;
+                  left: 50%;
+                  top: 50%;
+                  transform: translate(-50%, -50%);
+                  z-index: 99999;
+                  box-shadow: none !important;
+                }
+                .no-print {
+                  display: none !important;
+                }
+              }
+            `}</style>
+            <div className="fixed inset-0 no-print" onClick={() => setIsIdCardModalOpen(false)} />
+
+            <motion.div
+              initial={{ opacity: 0, scale: 0.95 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.95 }}
+              className="border border-zinc-800 text-white rounded-3xl p-6 sm:p-8 max-w-4xl w-full shadow-2xl relative text-left z-10 max-h-[92vh] overflow-y-auto"
+              style={{ backgroundColor: "#141916" }}
+            >
+              <button
+                type="button"
+                onClick={() => setIsIdCardModalOpen(false)}
+                className="no-print absolute top-5 right-5 text-zinc-400 hover:text-white p-1 rounded-full cursor-pointer"
+              >
+                <svg className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2.5">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+                </svg>
+              </button>
+
+              <div className="no-print border-b border-zinc-800 pb-3 mb-5">
+                <h3 className="text-lg font-black text-white flex items-center gap-2">
+                  <span>🆔 Volunteer Identity Card Generator</span>
+                </h3>
+                <p className="text-xs text-zinc-400 mt-1">
+                  Customize &amp; verify details for <span className="font-bold text-white">{idCardVol.name}</span>, then download PDF, print, or issue to their Volunteer Profile.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+                {/* Left Editor Form */}
+                <div className="no-print space-y-3.5 text-xs">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-wider mb-1">
+                        Volunteer Role
+                      </label>
+                      <input
+                        type="text"
+                        value={idCardData.role}
+                        onChange={(e) => setIdCardData((p) => ({ ...p, role: e.target.value }))}
+                        placeholder="e.g. VOLUNTEER"
+                        className="w-full px-3 py-2 bg-zinc-950 border border-zinc-800 rounded-xl text-white focus:outline-none focus:ring-1 focus:ring-[#52c47c]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-wider mb-1">
+                        Volunteer ID
+                      </label>
+                      <input
+                        type="text"
+                        value={idCardData.card_id}
+                        onChange={(e) => setIdCardData((p) => ({ ...p, card_id: e.target.value }))}
+                        placeholder="e.g. KSF-VOL-001"
+                        className="w-full px-3 py-2 bg-zinc-950 border border-zinc-800 rounded-xl font-mono text-[#52c47c] focus:outline-none focus:ring-1 focus:ring-[#52c47c]"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-wider mb-1">
+                        Volunteer Name
+                      </label>
+                      <input
+                        type="text"
+                        value={idCardData.name}
+                        onChange={(e) => setIdCardData((p) => ({ ...p, name: e.target.value }))}
+                        className="w-full px-3 py-2 bg-zinc-950 border border-zinc-800 rounded-xl text-white focus:outline-none focus:ring-1 focus:ring-[#52c47c]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-wider mb-1">
+                        Phone Number
+                      </label>
+                      <input
+                        type="text"
+                        value={idCardData.phone}
+                        onChange={(e) => setIdCardData((p) => ({ ...p, phone: e.target.value }))}
+                        className="w-full px-3 py-2 bg-zinc-950 border border-zinc-800 rounded-xl text-white focus:outline-none focus:ring-1 focus:ring-[#52c47c]"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-wider mb-1">
+                      Volunteer Address
+                    </label>
+                    <input
+                      type="text"
+                      value={idCardData.address}
+                      onChange={(e) => setIdCardData((p) => ({ ...p, address: e.target.value }))}
+                      placeholder="Full Residential Address / City"
+                      className="w-full px-3 py-2 bg-zinc-950 border border-zinc-800 rounded-xl text-white focus:outline-none focus:ring-1 focus:ring-[#52c47c]"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-wider mb-1">
+                      Volunteer Photo (URL or Upload)
+                    </label>
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        value={idCardData.photo || ""}
+                        onChange={(e) => setIdCardData((p) => ({ ...p, photo: e.target.value }))}
+                        placeholder="https://..."
+                        className="flex-1 px-3 py-2 bg-zinc-950 border border-zinc-800 rounded-xl text-white focus:outline-none focus:ring-1 focus:ring-[#52c47c]"
+                      />
+                      <input
+                        type="file"
+                        id="idcard-vol-photo-upload"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={(e) =>
+                          handleFileUpload(e, (url) =>
+                            setIdCardData((p) => ({ ...p, photo: url }))
+                          )
+                        }
+                      />
+                      <button
+                        type="button"
+                        onClick={() => document.getElementById('idcard-vol-photo-upload')?.click()}
+                        className="px-3 py-2 bg-zinc-800 hover:bg-zinc-700 text-white rounded-xl font-bold cursor-pointer shrink-0"
+                      >
+                        Upload Pic
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="pt-2 border-t border-zinc-800 space-y-3">
+                    <p className="text-[10px] font-black uppercase tracking-wider text-[#F3A61E]">
+                      Top Logo &amp; Bottom NGO Footer Details
+                    </p>
+                    <div>
+                      <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-wider mb-1">
+                        Foundation Logo URL
+                      </label>
+                      <input
+                        type="text"
+                        value={idCardData.logo || ""}
+                        onChange={(e) => setIdCardData((p) => ({ ...p, logo: e.target.value }))}
+                        className="w-full px-3 py-2 bg-zinc-950 border border-zinc-800 rounded-xl text-white focus:outline-none focus:ring-1 focus:ring-[#52c47c]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-wider mb-1">
+                        NGO Address (Bottom)
+                      </label>
+                      <input
+                        type="text"
+                        value={idCardData.ngo_address}
+                        onChange={(e) => setIdCardData((p) => ({ ...p, ngo_address: e.target.value }))}
+                        className="w-full px-3 py-2 bg-zinc-950 border border-zinc-800 rounded-xl text-white focus:outline-none focus:ring-1 focus:ring-[#52c47c]"
+                      />
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-wider mb-1">
+                          NGO Email
+                        </label>
+                        <input
+                          type="email"
+                          value={idCardData.ngo_email}
+                          onChange={(e) => setIdCardData((p) => ({ ...p, ngo_email: e.target.value }))}
+                          className="w-full px-3 py-2 bg-zinc-950 border border-zinc-800 rounded-xl text-white focus:outline-none focus:ring-1 focus:ring-[#52c47c]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-wider mb-1">
+                          Website Name
+                        </label>
+                        <input
+                          type="text"
+                          value={idCardData.website}
+                          onChange={(e) => setIdCardData((p) => ({ ...p, website: e.target.value }))}
+                          className="w-full px-3 py-2 bg-zinc-950 border border-zinc-800 rounded-xl text-white focus:outline-none focus:ring-1 focus:ring-[#52c47c]"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Right Live ID Card Preview */}
+                <div className="flex flex-col items-center justify-center bg-zinc-950/70 border border-zinc-800 rounded-2xl p-5">
+                  <span className="no-print text-[10px] font-black uppercase tracking-widest text-zinc-400 mb-3">
+                    Live Identity Card Preview
+                  </span>
+                  <VolunteerIdCard data={idCardData} printId="admin-volunteer-id-card-print" />
+                </div>
+              </div>
+
+              {/* Action Footer */}
+              <div className="no-print flex flex-wrap justify-end gap-2.5 pt-5 mt-5 border-t border-zinc-800">
+                <button
+                  type="button"
+                  onClick={() => setIsIdCardModalOpen(false)}
+                  className="px-4 py-2.5 bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-xs font-bold rounded-xl cursor-pointer"
+                >
+                  Close
+                </button>
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="px-4 py-2.5 bg-zinc-700 hover:bg-zinc-600 text-white text-xs font-bold rounded-xl cursor-pointer"
+                >
+                  🖨️ Print ID Card
+                </button>
+                <button
+                  type="button"
+                  disabled={isIdCardPdfBusy}
+                  onClick={handleDownloadIdCardPdf}
+                  className="px-4 py-2.5 bg-red-650 hover:bg-red-700 disabled:opacity-50 text-white text-xs font-black rounded-xl cursor-pointer"
+                >
+                  {isIdCardPdfBusy ? "Generating PDF..." : "📄 Download ID Card PDF"}
+                </button>
+                <button
+                  type="button"
+                  disabled={isIdCardSaving}
+                  onClick={handleSaveIdCard}
+                  className="px-5 py-2.5 bg-[#1E4D2B] hover:bg-[#15381E] disabled:opacity-50 text-white text-xs font-black rounded-xl cursor-pointer shadow-md"
+                >
+                  {isIdCardSaving ? "Issuing..." : "✅ Issue & Save to Volunteer"}
+                </button>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* Generate Volunteer Identity Card Modal Overlay */}
+      <AnimatePresence>
+        {isIdCardModalOpen && idCardVol && (
+          <div className="fixed inset-0 z-50 overflow-y-auto bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+            <style>{`
+              @media print {
+                body * {
+                  visibility: hidden;
+                }
+                #admin-volunteer-id-card-print, #admin-volunteer-id-card-print * {
+                  visibility: visible;
+                }
+                #admin-volunteer-id-card-print {
+                  position: fixed;
+                  left: 50%;
+                  top: 50%;
+                  transform: translate(-50%, -50%);
+                  z-index: 99999;
+                  box-shadow: none !important;
+                }
+                .no-print {
+                  display: none !important;
+                }
+              }
+            `}</style>
+            <div className="fixed inset-0 no-print" onClick={() => setIsIdCardModalOpen(false)} />
+
+            <motion.div
+              initial={{ opacity: 0, scale: 0.95 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.95 }}
+              className="border border-zinc-800 text-white rounded-3xl p-6 sm:p-8 max-w-4xl w-full shadow-2xl relative text-left z-10 max-h-[92vh] overflow-y-auto"
+              style={{ backgroundColor: "#141916" }}
+            >
+              <button
+                type="button"
+                onClick={() => setIsIdCardModalOpen(false)}
+                className="no-print absolute top-5 right-5 text-zinc-400 hover:text-white p-1 rounded-full cursor-pointer"
+              >
+                <svg className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2.5">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+                </svg>
+              </button>
+
+              <div className="no-print border-b border-zinc-800 pb-3 mb-5">
+                <h3 className="text-lg font-black text-white flex items-center gap-2">
+                  <span>🆔 Volunteer Identity Card Generator</span>
+                </h3>
+                <p className="text-xs text-zinc-400 mt-1">
+                  Customize &amp; verify details for <span className="font-bold text-white">{idCardVol.name}</span>, then download PDF, print, or issue to their Volunteer Profile.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+                {/* Left Editor Form */}
+                <div className="no-print space-y-3.5 text-xs">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-wider mb-1">
+                        Volunteer Role
+                      </label>
+                      <input
+                        type="text"
+                        value={idCardData.role}
+                        onChange={(e) => setIdCardData((p) => ({ ...p, role: e.target.value }))}
+                        placeholder="e.g. VOLUNTEER"
+                        className="w-full px-3 py-2 bg-zinc-950 border border-zinc-800 rounded-xl text-white focus:outline-none focus:ring-1 focus:ring-[#52c47c]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-wider mb-1">
+                        Volunteer ID
+                      </label>
+                      <input
+                        type="text"
+                        value={idCardData.card_id}
+                        onChange={(e) => setIdCardData((p) => ({ ...p, card_id: e.target.value }))}
+                        placeholder="e.g. KSF-VOL-001"
+                        className="w-full px-3 py-2 bg-zinc-950 border border-zinc-800 rounded-xl font-mono text-[#52c47c] focus:outline-none focus:ring-1 focus:ring-[#52c47c]"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-wider mb-1">
+                        Volunteer Name
+                      </label>
+                      <input
+                        type="text"
+                        value={idCardData.name}
+                        onChange={(e) => setIdCardData((p) => ({ ...p, name: e.target.value }))}
+                        className="w-full px-3 py-2 bg-zinc-950 border border-zinc-800 rounded-xl text-white focus:outline-none focus:ring-1 focus:ring-[#52c47c]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-wider mb-1">
+                        Phone Number
+                      </label>
+                      <input
+                        type="text"
+                        value={idCardData.phone}
+                        onChange={(e) => setIdCardData((p) => ({ ...p, phone: e.target.value }))}
+                        className="w-full px-3 py-2 bg-zinc-950 border border-zinc-800 rounded-xl text-white focus:outline-none focus:ring-1 focus:ring-[#52c47c]"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-wider mb-1">
+                      Volunteer Address
+                    </label>
+                    <input
+                      type="text"
+                      value={idCardData.address}
+                      onChange={(e) => setIdCardData((p) => ({ ...p, address: e.target.value }))}
+                      placeholder="Full Residential Address / City"
+                      className="w-full px-3 py-2 bg-zinc-950 border border-zinc-800 rounded-xl text-white focus:outline-none focus:ring-1 focus:ring-[#52c47c]"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-wider mb-1">
+                      Volunteer Photo (URL or Upload)
+                    </label>
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        value={idCardData.photo || ""}
+                        onChange={(e) => setIdCardData((p) => ({ ...p, photo: e.target.value }))}
+                        placeholder="https://..."
+                        className="flex-1 px-3 py-2 bg-zinc-950 border border-zinc-800 rounded-xl text-white focus:outline-none focus:ring-1 focus:ring-[#52c47c]"
+                      />
+                      <input
+                        type="file"
+                        id="idcard-vol-photo-upload"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={(e) =>
+                          handleFileUpload(e, (url) =>
+                            setIdCardData((p) => ({ ...p, photo: url }))
+                          )
+                        }
+                      />
+                      <button
+                        type="button"
+                        onClick={() => document.getElementById('idcard-vol-photo-upload')?.click()}
+                        className="px-3 py-2 bg-zinc-800 hover:bg-zinc-700 text-white rounded-xl font-bold cursor-pointer shrink-0"
+                      >
+                        Upload Pic
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="pt-2 border-t border-zinc-800 space-y-3">
+                    <p className="text-[10px] font-black uppercase tracking-wider text-[#F3A61E]">
+                      Top Logo &amp; Bottom NGO Footer Details
+                    </p>
+                    <div>
+                      <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-wider mb-1">
+                        Foundation Logo URL
+                      </label>
+                      <input
+                        type="text"
+                        value={idCardData.logo || ""}
+                        onChange={(e) => setIdCardData((p) => ({ ...p, logo: e.target.value }))}
+                        className="w-full px-3 py-2 bg-zinc-950 border border-zinc-800 rounded-xl text-white focus:outline-none focus:ring-1 focus:ring-[#52c47c]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-wider mb-1">
+                        NGO Address (Bottom)
+                      </label>
+                      <input
+                        type="text"
+                        value={idCardData.ngo_address}
+                        onChange={(e) => setIdCardData((p) => ({ ...p, ngo_address: e.target.value }))}
+                        className="w-full px-3 py-2 bg-zinc-950 border border-zinc-800 rounded-xl text-white focus:outline-none focus:ring-1 focus:ring-[#52c47c]"
+                      />
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-wider mb-1">
+                          NGO Email
+                        </label>
+                        <input
+                          type="email"
+                          value={idCardData.ngo_email}
+                          onChange={(e) => setIdCardData((p) => ({ ...p, ngo_email: e.target.value }))}
+                          className="w-full px-3 py-2 bg-zinc-950 border border-zinc-800 rounded-xl text-white focus:outline-none focus:ring-1 focus:ring-[#52c47c]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-wider mb-1">
+                          Website Name
+                        </label>
+                        <input
+                          type="text"
+                          value={idCardData.website}
+                          onChange={(e) => setIdCardData((p) => ({ ...p, website: e.target.value }))}
+                          className="w-full px-3 py-2 bg-zinc-950 border border-zinc-800 rounded-xl text-white focus:outline-none focus:ring-1 focus:ring-[#52c47c]"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Right Live ID Card Preview */}
+                <div className="flex flex-col items-center justify-center bg-zinc-950/70 border border-zinc-800 rounded-2xl p-5">
+                  <span className="no-print text-[10px] font-black uppercase tracking-widest text-zinc-400 mb-3">
+                    Live Identity Card Preview
+                  </span>
+                  <VolunteerIdCard data={idCardData} printId="admin-volunteer-id-card-print" />
+                </div>
+              </div>
+
+              {/* Action Footer */}
+              <div className="no-print flex flex-wrap justify-end gap-2.5 pt-5 mt-5 border-t border-zinc-800">
+                <button
+                  type="button"
+                  onClick={() => setIsIdCardModalOpen(false)}
+                  className="px-4 py-2.5 bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-xs font-bold rounded-xl cursor-pointer"
+                >
+                  Close
+                </button>
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="px-4 py-2.5 bg-zinc-700 hover:bg-zinc-600 text-white text-xs font-bold rounded-xl cursor-pointer"
+                >
+                  🖨️ Print ID Card
+                </button>
+                <button
+                  type="button"
+                  disabled={isIdCardPdfBusy}
+                  onClick={handleDownloadIdCardPdf}
+                  className="px-4 py-2.5 bg-red-650 hover:bg-red-700 disabled:opacity-50 text-white text-xs font-black rounded-xl cursor-pointer"
+                >
+                  {isIdCardPdfBusy ? "Generating PDF..." : "📄 Download ID Card PDF"}
+                </button>
+                <button
+                  type="button"
+                  disabled={isIdCardSaving}
+                  onClick={handleSaveIdCard}
+                  className="px-5 py-2.5 bg-[#1E4D2B] hover:bg-[#15381E] disabled:opacity-50 text-white text-xs font-black rounded-xl cursor-pointer shadow-md"
+                >
+                  {isIdCardSaving ? "Issuing..." : "✅ Issue & Save to Volunteer"}
+                </button>
+              </div>
             </motion.div>
           </div>
         )}
