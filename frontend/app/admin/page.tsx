@@ -444,8 +444,8 @@ export default function AdminPanelPage() {
     logo: "/kanha_id_logo.jpg",
     org_title: "",
     org_subtitle: "",
-    ribbon_text: "VOLUNTEER IDENTITY CARD",
-    tagline_text: "Registered Section 8 NGO • Serving Humanity",
+    ribbon_text: "IDENTITY CARD",
+    tagline_text: "Section 8 Registered NGO",
     ngo_address: "G 96, Block G, Gamma 2, Greater Noida, U.P., India",
     ngo_email: "kanhasarthifoundation223@gmail.com",
     website: "kanhafoundation.org",
@@ -1981,29 +1981,31 @@ export default function AdminPanelPage() {
     }
   };
 
-  const handleOpenIdCardModal = async (app: VolunteerApplication) => {
-    const existing = app.id_card;
+  const handleOpenIdCardModal = async (app?: VolunteerApplication | null) => {
+    const existing = app?.id_card;
+    const isFounderCustom = !app;
     const defaultCard: VolunteerIdCardData = {
       issued: existing?.issued ?? false,
-      card_id: existing?.card_id || `KSF-VOL-${String(app.id).padStart(3, "0")}`,
-      role: existing?.role || "VOLUNTEER",
-      name: existing?.name || app.name || "",
-      phone: existing?.phone || app.phone || "",
-      address: existing?.address || app.city || "",
-      photo: existing?.photo || app.profile_photo || "",
+      card_id: existing?.card_id || (app ? `KSF-VOL-${String(app.id).padStart(3, "0")}` : "KSF-001"),
+      role: existing?.role || (app ? "VOLUNTEER" : "FOUNDER"),
+      name: existing?.name || (app ? app.name : adminUsername) || "",
+      phone: existing?.phone || (app ? app.phone : adminPhone) || "",
+      address: existing?.address || (app ? app.city : "Greater Noida, U.P., India") || "",
+      photo: existing?.photo || (app ? app.profile_photo : adminAvatar) || "",
       logo: existing?.logo || "/kanha_id_logo.jpg",
       org_title: existing?.org_title ?? "",
       org_subtitle: existing?.org_subtitle ?? "",
-      ribbon_text: existing?.ribbon_text ?? "VOLUNTEER IDENTITY CARD",
-      tagline_text: existing?.tagline_text ?? "Registered Section 8 NGO • Serving Humanity",
+      ribbon_text: existing?.ribbon_text ?? "IDENTITY CARD",
+      tagline_text: existing?.tagline_text ?? "Section 8 Registered NGO",
       ngo_address: existing?.ngo_address || "G 96, Block G, Gamma 2, Greater Noida, U.P., India",
       ngo_email: existing?.ngo_email || "kanhasarthifoundation223@gmail.com",
       website: existing?.website || "kanhafoundation.org",
       issued_at: existing?.issued_at,
     };
-    setIdCardVol(app);
+    setIdCardVol(app || null);
     setIdCardData(defaultCard);
     setIsIdCardModalOpen(true);
+    void isFounderCustom;
 
     // Enrich with latest NGO Contact Info when not manually saved yet (keep /kanha_id_logo.jpg default unless customized)
     try {
@@ -3714,13 +3716,22 @@ export default function AdminPanelPage() {
                         {" · "}You can also edit the number & message right before sending.
                       </p>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => setShowVolWaSettings((v) => !v)}
-                      className="px-3.5 py-1.5 rounded-xl bg-emerald-950/60 hover:bg-emerald-900/60 border border-emerald-700/40 text-emerald-300 text-xs font-bold cursor-pointer transition-colors"
-                    >
-                      {showVolWaSettings ? "Hide Settings ▲" : "⚙️ Edit WhatsApp No. & Message"}
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handleOpenIdCardModal(null)}
+                        className="px-3.5 py-1.5 rounded-xl bg-[#F3A61E] hover:bg-[#d68f12] text-black text-xs font-black cursor-pointer transition-colors"
+                      >
+                        🆔 Generate Founder / Custom ID Card
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setShowVolWaSettings((v) => !v)}
+                        className="px-3.5 py-1.5 rounded-xl bg-emerald-950/60 hover:bg-emerald-900/60 border border-emerald-700/40 text-emerald-300 text-xs font-bold cursor-pointer transition-colors"
+                      >
+                        {showVolWaSettings ? "Hide Settings ▲" : "⚙️ Edit WhatsApp No. & Message"}
+                      </button>
+                    </div>
                   </div>
 
                   {showVolWaSettings && (
@@ -5029,9 +5040,18 @@ export default function AdminPanelPage() {
             {activeTab === "AdminProfile" && (
               <div className="space-y-6 p-6 text-left">
                 <div className="bg-zinc-900/40 border border-zinc-800/85 rounded-2xl p-6 space-y-6">
-                  <div>
-                    <h3 className="text-lg font-bold text-white">Admin Profile Settings</h3>
-                    <p className="text-xs text-zinc-400 mt-1">Manage your administrative credentials, email, and display avatar.</p>
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <h3 className="text-lg font-bold text-white">Admin Profile Settings</h3>
+                      <p className="text-xs text-zinc-400 mt-1">Manage your administrative credentials, email, and display avatar.</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleOpenIdCardModal(null)}
+                      className="px-4 py-2 rounded-xl bg-[#F3A61E] hover:bg-[#d68f12] text-black text-xs font-black uppercase tracking-wider cursor-pointer shadow-md transition-colors"
+                    >
+                      🆔 Generate Founder / Admin ID Card
+                    </button>
                   </div>
 
                   {/* Profile Photo Uploader */}
@@ -8762,9 +8782,9 @@ export default function AdminPanelPage() {
         )}
       </AnimatePresence>
 
-      {/* Generate Volunteer Identity Card Modal Overlay */}
+      {/* Generate Identity Card Modal Overlay (Founder / Team / Volunteer) */}
       <AnimatePresence>
-        {isIdCardModalOpen && idCardVol && (
+        {isIdCardModalOpen && (
           <div className="fixed inset-0 z-50 overflow-y-auto bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
             <style>{`
               @media print {
@@ -8808,10 +8828,10 @@ export default function AdminPanelPage() {
 
               <div className="no-print border-b border-zinc-800 pb-3 mb-5">
                 <h3 className="text-lg font-black text-white flex items-center gap-2">
-                  <span>🆔 Volunteer Identity Card Generator</span>
+                  <span>🆔 Identity Card Generator (Founder / Team / Volunteer)</span>
                 </h3>
                 <p className="text-xs text-zinc-400 mt-1">
-                  Customize &amp; verify details for <span className="font-bold text-white">{idCardVol.name}</span>, then download PDF, print, or issue to their Volunteer Profile.
+                  Edit any text, role, ID, photo, or logo for <span className="font-bold text-white">{idCardData.name || "Member"}</span>, then download PDF or print.
                 </p>
               </div>
 
@@ -8991,25 +9011,25 @@ export default function AdminPanelPage() {
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div>
                         <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-wider mb-1">
-                          Ribbon Banner Text
+                          Green Belt Text
                         </label>
                         <input
                           type="text"
                           value={idCardData.ribbon_text ?? ""}
                           onChange={(e) => setIdCardData((p) => ({ ...p, ribbon_text: e.target.value }))}
-                          placeholder="VOLUNTEER IDENTITY CARD"
+                          placeholder="IDENTITY CARD"
                           className="w-full px-3 py-2 bg-zinc-950 border border-zinc-800 rounded-xl text-white focus:outline-none focus:ring-1 focus:ring-[#52c47c]"
                         />
                       </div>
                       <div>
                         <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-wider mb-1">
-                          Sub-Ribbon Tagline
+                          NGO Registration Text (Above Green Belt)
                         </label>
                         <input
                           type="text"
                           value={idCardData.tagline_text ?? ""}
                           onChange={(e) => setIdCardData((p) => ({ ...p, tagline_text: e.target.value }))}
-                          placeholder="Registered Section 8 NGO • Serving Humanity"
+                          placeholder="Section 8 Registered NGO"
                           className="w-full px-3 py-2 bg-zinc-950 border border-zinc-800 rounded-xl text-white focus:outline-none focus:ring-1 focus:ring-[#52c47c]"
                         />
                       </div>
@@ -9089,23 +9109,25 @@ export default function AdminPanelPage() {
                 >
                   {isIdCardPdfBusy ? "Generating PDF..." : "📄 Download ID Card PDF"}
                 </button>
-                <button
-                  type="button"
-                  disabled={isIdCardSaving}
-                  onClick={handleSaveIdCard}
-                  className="px-5 py-2.5 bg-[#1E4D2B] hover:bg-[#15381E] disabled:opacity-50 text-white text-xs font-black rounded-xl cursor-pointer shadow-md"
-                >
-                  {isIdCardSaving ? "Issuing..." : "✅ Issue & Save to Volunteer"}
-                </button>
+                {idCardVol && (
+                  <button
+                    type="button"
+                    disabled={isIdCardSaving}
+                    onClick={handleSaveIdCard}
+                    className="px-5 py-2.5 bg-[#1E4D2B] hover:bg-[#15381E] disabled:opacity-50 text-white text-xs font-black rounded-xl cursor-pointer shadow-md"
+                  >
+                    {isIdCardSaving ? "Issuing..." : "✅ Issue & Save to Volunteer"}
+                  </button>
+                )}
               </div>
             </motion.div>
           </div>
         )}
       </AnimatePresence>
 
-      {/* Generate Volunteer Identity Card Modal Overlay */}
+      {/* Generate Identity Card Modal Overlay (Founder / Team / Volunteer) */}
       <AnimatePresence>
-        {isIdCardModalOpen && idCardVol && (
+        {isIdCardModalOpen && (
           <div className="fixed inset-0 z-50 overflow-y-auto bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
             <style>{`
               @media print {
@@ -9149,10 +9171,10 @@ export default function AdminPanelPage() {
 
               <div className="no-print border-b border-zinc-800 pb-3 mb-5">
                 <h3 className="text-lg font-black text-white flex items-center gap-2">
-                  <span>🆔 Volunteer Identity Card Generator</span>
+                  <span>🆔 Identity Card Generator (Founder / Team / Volunteer)</span>
                 </h3>
                 <p className="text-xs text-zinc-400 mt-1">
-                  Customize &amp; verify details for <span className="font-bold text-white">{idCardVol.name}</span>, then download PDF, print, or issue to their Volunteer Profile.
+                  Edit any text, role, ID, photo, or logo for <span className="font-bold text-white">{idCardData.name || "Member"}</span>, then download PDF or print.
                 </p>
               </div>
 
@@ -9332,25 +9354,25 @@ export default function AdminPanelPage() {
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div>
                         <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-wider mb-1">
-                          Ribbon Banner Text
+                          Green Belt Text
                         </label>
                         <input
                           type="text"
                           value={idCardData.ribbon_text ?? ""}
                           onChange={(e) => setIdCardData((p) => ({ ...p, ribbon_text: e.target.value }))}
-                          placeholder="VOLUNTEER IDENTITY CARD"
+                          placeholder="IDENTITY CARD"
                           className="w-full px-3 py-2 bg-zinc-950 border border-zinc-800 rounded-xl text-white focus:outline-none focus:ring-1 focus:ring-[#52c47c]"
                         />
                       </div>
                       <div>
                         <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-wider mb-1">
-                          Sub-Ribbon Tagline
+                          NGO Registration Text (Above Green Belt)
                         </label>
                         <input
                           type="text"
                           value={idCardData.tagline_text ?? ""}
                           onChange={(e) => setIdCardData((p) => ({ ...p, tagline_text: e.target.value }))}
-                          placeholder="Registered Section 8 NGO • Serving Humanity"
+                          placeholder="Section 8 Registered NGO"
                           className="w-full px-3 py-2 bg-zinc-950 border border-zinc-800 rounded-xl text-white focus:outline-none focus:ring-1 focus:ring-[#52c47c]"
                         />
                       </div>
@@ -9430,14 +9452,16 @@ export default function AdminPanelPage() {
                 >
                   {isIdCardPdfBusy ? "Generating PDF..." : "📄 Download ID Card PDF"}
                 </button>
-                <button
-                  type="button"
-                  disabled={isIdCardSaving}
-                  onClick={handleSaveIdCard}
-                  className="px-5 py-2.5 bg-[#1E4D2B] hover:bg-[#15381E] disabled:opacity-50 text-white text-xs font-black rounded-xl cursor-pointer shadow-md"
-                >
-                  {isIdCardSaving ? "Issuing..." : "✅ Issue & Save to Volunteer"}
-                </button>
+                {idCardVol && (
+                  <button
+                    type="button"
+                    disabled={isIdCardSaving}
+                    onClick={handleSaveIdCard}
+                    className="px-5 py-2.5 bg-[#1E4D2B] hover:bg-[#15381E] disabled:opacity-50 text-white text-xs font-black rounded-xl cursor-pointer shadow-md"
+                  >
+                    {isIdCardSaving ? "Issuing..." : "✅ Issue & Save to Volunteer"}
+                  </button>
+                )}
               </div>
             </motion.div>
           </div>

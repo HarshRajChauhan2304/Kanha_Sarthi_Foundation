@@ -542,33 +542,6 @@ function renderCurvedSideDecorDataUrl(widthPx = 680, heightPx = 1100): string | 
   }
 }
 
-function buildPdfBarcodeBars(value: string): { x: number; w: number }[] {
-  const seedStr = (value || 'KSF-VOL-001').toUpperCase();
-  const bars: { x: number; w: number }[] = [];
-  let cursor = 0;
-
-  bars.push({ x: cursor, w: 0.7 });
-  cursor += 1.2;
-  bars.push({ x: cursor, w: 0.5 });
-  cursor += 1.3;
-
-  for (let i = 0; i < seedStr.length; i++) {
-    const code = seedStr.charCodeAt(i);
-    for (let bit = 0; bit < 5; bit++) {
-      const isThick = ((code >> bit) & 1) === 1;
-      const barW = isThick ? 1.05 : 0.48;
-      const gapW = ((code >> ((bit + 2) % 6)) & 1) === 1 ? 0.85 : 0.48;
-      bars.push({ x: cursor, w: barW });
-      cursor += barW + gapW;
-    }
-  }
-
-  bars.push({ x: cursor, w: 0.5 });
-  cursor += 1.2;
-  bars.push({ x: cursor, w: 0.7 });
-  return bars;
-}
-
 export async function exportVolunteerIdCardPDF(data: VolunteerIdCardExportData): Promise<void> {
   const cardWidth = 96;
   const cardHeight = 156;
@@ -600,7 +573,7 @@ export async function exportVolunteerIdCardPDF(data: VolunteerIdCardExportData):
   doc.setLineWidth(0.4);
   doc.rect(0.5, 0.5, cardWidth - 1, cardHeight - 1);
 
-  // 1. TOP HEADER: FOUNDATION LOGO + OPTIONAL CUSTOM HEADER TEXT + RIBBON
+  // 1. TOP HEADER: RECTANGLE LOGO -> SECTION 8 REGISTERED NGO -> GREEN BELT IDENTITY CARD
   const hasCustomHeaderText = Boolean(
     (data.org_title && data.org_title.trim()) ||
       (data.org_subtitle && data.org_subtitle.trim())
@@ -608,33 +581,33 @@ export async function exportVolunteerIdCardPDF(data: VolunteerIdCardExportData):
 
   if (hasCustomHeaderText) {
     if (logoResult) {
-      const boxH = 12.5;
-      const boxW = Math.min(28, boxH * logoResult.aspect);
-      doc.addImage(logoResult.dataUrl, 'PNG', 10, 5.2, boxW, boxH);
+      const boxH = 13.5;
+      const boxW = Math.min(30, boxH * logoResult.aspect);
+      doc.addImage(logoResult.dataUrl, 'PNG', 10, 4.2, boxW, boxH);
     }
-    const textX = logoResult ? Math.min(42, 12 + Math.min(28, 12.5 * logoResult.aspect)) : 14;
+    const textX = logoResult ? Math.min(44, 12 + Math.min(30, 13.5 * logoResult.aspect)) : 14;
     if (data.org_title) {
       doc.setTextColor(30, 77, 43);
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(12);
-      doc.text(stripNonAsciiForPdf(data.org_title), textX, 10.2, { maxWidth: cardWidth - textX - 8 });
+      doc.text(stripNonAsciiForPdf(data.org_title), textX, 9.8, { maxWidth: cardWidth - textX - 8 });
     }
     if (data.org_subtitle) {
       doc.setTextColor(55, 65, 81);
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(7.5);
-      doc.text(stripNonAsciiForPdf(data.org_subtitle), textX, 14.8, { maxWidth: cardWidth - textX - 8 });
+      doc.text(stripNonAsciiForPdf(data.org_subtitle), textX, 14.4, { maxWidth: cardWidth - textX - 8 });
     }
   } else if (logoResult) {
-    const maxW = 78;
-    const maxH = 16.5;
+    const maxW = 80;
+    const maxH = 18.5;
     let drawW = maxH * logoResult.aspect;
     let drawH = maxH;
     if (drawW > maxW) {
       drawW = maxW;
       drawH = maxW / logoResult.aspect;
     }
-    doc.addImage(logoResult.dataUrl, 'PNG', (cardWidth - drawW) / 2, 3.2 + (maxH - drawH) / 2, drawW, drawH);
+    doc.addImage(logoResult.dataUrl, 'PNG', (cardWidth - drawW) / 2, 3.0 + (maxH - drawH) / 2, drawW, drawH);
   } else {
     doc.setTextColor(30, 77, 43);
     doc.setFont('helvetica', 'bold');
@@ -642,130 +615,113 @@ export async function exportVolunteerIdCardPDF(data: VolunteerIdCardExportData):
     doc.text('KANHA SARTHI FOUNDATION', cardWidth / 2, 12.5, { align: 'center' });
   }
 
-  // Dark ribbon banner strip
+  // Step 2: Section 8 Registered NGO (above green belt)
+  const taglineText = stripNonAsciiForPdf(
+    data.tagline_text !== undefined ? data.tagline_text : 'Section 8 Registered NGO'
+  );
+  if (taglineText) {
+    doc.setTextColor(55, 65, 81);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.4);
+    doc.text(taglineText, cardWidth / 2, 24.8, { align: 'center', maxWidth: cardWidth - 16 });
+  }
+
+  // Step 3: Green belt with IDENTITY CARD
   const ribbonText = stripNonAsciiForPdf(
-    data.ribbon_text !== undefined ? data.ribbon_text : 'VOLUNTEER IDENTITY CARD'
+    data.ribbon_text !== undefined ? data.ribbon_text : 'IDENTITY CARD'
   ).toUpperCase();
   if (ribbonText) {
     doc.setFillColor(30, 77, 43);
-    doc.rect(8, 20.5, cardWidth - 16, 4.8, 'F');
+    doc.rect(8, 27.2, cardWidth - 16, 5.4, 'F');
     doc.setTextColor(253, 230, 138);
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(6.6);
-    doc.text(ribbonText, cardWidth / 2, 23.8, { align: 'center', maxWidth: cardWidth - 20 });
-  }
-
-  const taglineText = stripNonAsciiForPdf(
-    data.tagline_text !== undefined
-      ? data.tagline_text
-      : 'Registered Section 8 NGO | Serving Humanity'
-  );
-  if (taglineText) {
-    doc.setTextColor(75, 85, 99);
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(5.8);
-    doc.text(taglineText, cardWidth / 2, 28.4, { align: 'center', maxWidth: cardWidth - 16 });
+    doc.setFontSize(7.6);
+    doc.text(ribbonText, cardWidth / 2, 30.9, { align: 'center', maxWidth: cardWidth - 20 });
   }
 
   // 2. CIRCULAR PHOTO WITH STAGGERED TWO-TONE RING ARCS
   const ringSize = 48;
   const ringX = (cardWidth - ringSize) / 2;
-  const ringY = 30.5;
+  const ringY = 36;
   if (framedPhotoDataUrl) {
     doc.addImage(framedPhotoDataUrl, 'PNG', ringX, ringY, ringSize, ringSize);
   }
 
-  // 3. BOLD CENTERED DETAILS: NAME, ID, ROLE, PHONE, ADDRESS
-  const cardIdText = stripNonAsciiForPdf(data.card_id || 'KSF-VOL-001').toUpperCase();
-  const cleanName = stripNonAsciiForPdf(data.name || 'VOLUNTEER NAME').toUpperCase();
+  // 3. BOLD CENTERED DETAILS: NAME, ID, ROLE, PHONE, ADDRESS (NO BARCODE)
+  const cardIdText = stripNonAsciiForPdf(data.card_id || 'KSF-001').toUpperCase();
+  const cleanName = stripNonAsciiForPdf(data.name || 'MEMBER NAME').toUpperCase();
   const cleanRole = stripNonAsciiForPdf(data.role || 'VOLUNTEER').toUpperCase();
 
   doc.setTextColor(17, 24, 39);
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(11.5);
-  doc.text(cleanName, cardWidth / 2, 85, { align: 'center', maxWidth: 80 });
+  doc.setFontSize(12);
+  doc.text(cleanName, cardWidth / 2, 92, { align: 'center', maxWidth: 80 });
 
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(9.5);
-  doc.text(cardIdText, cardWidth / 2, 90.8, { align: 'center' });
-
-  doc.setTextColor(30, 77, 43);
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(9.5);
-  doc.text(cleanRole, cardWidth / 2, 96.5, { align: 'center' });
-
-  doc.setTextColor(31, 41, 55);
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(7.6);
-  doc.text(`Phone: ${stripNonAsciiForPdf(data.phone || '-')}`, cardWidth / 2, 102.5, {
-    align: 'center',
-    maxWidth: 80,
-  });
-
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(7.1);
-  doc.setTextColor(55, 65, 81);
-  const volAddrLines = doc.splitTextToSize(
-    `Address: ${stripNonAsciiForPdf(data.address || '-')}`,
-    76
-  );
-  doc.text(volAddrLines.slice(0, 2), cardWidth / 2, 107.2, { align: 'center' });
-
-  // 4. BARCODE STRIP
-  const bars = buildPdfBarcodeBars(cardIdText);
-  const rawBarcodeWidth = bars.length > 0 ? bars[bars.length - 1].x + bars[bars.length - 1].w : 50;
-  const targetBarcodeWidth = Math.min(66, Math.max(46, rawBarcodeWidth));
-  const barcodeScale = targetBarcodeWidth / rawBarcodeWidth;
-  const barcodeStartX = (cardWidth - targetBarcodeWidth) / 2;
-  const barcodeY = 116.5;
-  const barcodeH = 11.5;
-
-  doc.setFillColor(17, 24, 39);
-  for (const b of bars) {
-    doc.rect(
-      barcodeStartX + b.x * barcodeScale,
-      barcodeY,
-      Math.max(0.25, b.w * barcodeScale),
-      barcodeH,
-      'F'
-    );
+  if (cardIdText) {
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(10);
+    doc.text(cardIdText, cardWidth / 2, 98.2, { align: 'center' });
   }
 
-  // 5. BOTTOM NGO FOOTER: NGO ADDRESS, EMAIL & WEBSITE NAME
+  if (cleanRole) {
+    doc.setTextColor(30, 77, 43);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(10);
+    doc.text(cleanRole, cardWidth / 2, 104.4, { align: 'center' });
+  }
+
+  if (data.phone) {
+    doc.setTextColor(31, 41, 55);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.2);
+    doc.text(stripNonAsciiForPdf(data.phone), cardWidth / 2, 111.2, {
+      align: 'center',
+      maxWidth: 80,
+    });
+  }
+
+  if (data.address) {
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.6);
+    doc.setTextColor(55, 65, 81);
+    const volAddrLines = doc.splitTextToSize(stripNonAsciiForPdf(data.address), 76);
+    doc.text(volAddrLines.slice(0, 2), cardWidth / 2, 116.8, { align: 'center' });
+  }
+
+  // 4. BOTTOM NGO FOOTER: ADDRESS, EMAIL ID, WEBSITE LINK ON SEPARATE LINES (NO PREFIX LABELS)
   doc.setDrawColor(229, 231, 235);
   doc.setLineWidth(0.3);
-  doc.line(9, 132.5, cardWidth - 9, 132.5);
+  doc.line(9, 129.5, cardWidth - 9, 129.5);
 
-  doc.setTextColor(31, 41, 55);
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(6.6);
-  const ngoAddrLines = doc.splitTextToSize(
-    stripNonAsciiForPdf(data.ngo_address || 'G 96, Block G, Gamma 2, Greater Noida, U.P., India'),
-    76
-  );
-  doc.text(ngoAddrLines.slice(0, 2), cardWidth / 2, 137.2, { align: 'center' });
+  if (data.ngo_address) {
+    doc.setTextColor(31, 41, 55);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(6.8);
+    const ngoAddrLines = doc.splitTextToSize(stripNonAsciiForPdf(data.ngo_address), 76);
+    doc.text(ngoAddrLines.slice(0, 2), cardWidth / 2, 134.8, { align: 'center' });
+  }
 
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(6.1);
-  doc.setTextColor(55, 65, 81);
-  doc.text(
-    `Email : ${stripNonAsciiForPdf(data.ngo_email || 'kanhasarthifoundation223@gmail.com')}`,
-    cardWidth / 2,
-    145.5,
-    { align: 'center', maxWidth: 80 }
-  );
+  if (data.ngo_email) {
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(6.6);
+    doc.setTextColor(55, 65, 81);
+    doc.text(stripNonAsciiForPdf(data.ngo_email), cardWidth / 2, 144.2, {
+      align: 'center',
+      maxWidth: 80,
+    });
+  }
 
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(6.6);
-  doc.setTextColor(30, 77, 43);
-  doc.text(
-    `Website : ${stripNonAsciiForPdf(data.website || 'kanhafoundation.org')}`,
-    cardWidth / 2,
-    150.2,
-    { align: 'center', maxWidth: 80 }
-  );
+  if (data.website) {
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7);
+    doc.setTextColor(30, 77, 43);
+    doc.text(stripNonAsciiForPdf(data.website), cardWidth / 2, 149.8, {
+      align: 'center',
+      maxWidth: 80,
+    });
+  }
 
-  const safeName = stripNonAsciiForPdf(data.name).replace(/[^a-zA-Z0-9_-]+/g, '_') || 'Volunteer';
+  const safeName = stripNonAsciiForPdf(data.name).replace(/[^a-zA-Z0-9_-]+/g, '_') || 'Member';
   const safeId = stripNonAsciiForPdf(data.card_id).replace(/[^a-zA-Z0-9_-]+/g, '_') || 'ID';
   doc.save(`KSF_Identity_Card_${safeName}_${safeId}.pdf`);
 }
