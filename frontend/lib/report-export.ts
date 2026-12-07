@@ -360,6 +360,10 @@ export interface VolunteerIdCardExportData {
   address: string;
   photo?: string;
   logo?: string;
+  org_title?: string;
+  org_subtitle?: string;
+  ribbon_text?: string;
+  tagline_text?: string;
   ngo_address: string;
   ngo_email: string;
   website: string;
@@ -395,26 +399,22 @@ async function loadImageElement(url?: string): Promise<HTMLImageElement | null> 
   }
 }
 
-function renderLogoCircleDataUrl(img: HTMLImageElement | null): string | null {
-  if (!img) return null;
+function renderLogoRectDataUrl(img: HTMLImageElement | null): { dataUrl: string; aspect: number } | null {
+  if (!img || !img.width || !img.height) return null;
   try {
-    const size = 256;
+    const maxW = 900;
+    const maxH = 300;
+    const scale = Math.min(maxW / img.width, maxH / img.height);
     const canvas = document.createElement('canvas');
-    canvas.width = size;
-    canvas.height = size;
+    canvas.width = Math.max(1, Math.round(img.width * scale));
+    canvas.height = Math.max(1, Math.round(img.height * scale));
     const ctx = canvas.getContext('2d');
     if (!ctx) return null;
-
-    ctx.beginPath();
-    ctx.arc(size / 2, size / 2, size / 2 - 4, 0, Math.PI * 2);
-    ctx.closePath();
-    ctx.clip();
-
-    const ratio = Math.min((size - 16) / (img.width || size), (size - 16) / (img.height || size));
-    const drawW = (img.width || size) * ratio;
-    const drawH = (img.height || size) * ratio;
-    ctx.drawImage(img, (size - drawW) / 2, (size - drawH) / 2, drawW, drawH);
-    return canvas.toDataURL('image/png');
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    return {
+      dataUrl: canvas.toDataURL('image/png'),
+      aspect: img.width / img.height,
+    };
   } catch {
     return null;
   }
@@ -579,12 +579,12 @@ export async function exportVolunteerIdCardPDF(data: VolunteerIdCardExportData):
   });
 
   const [logoImg, photoImg] = await Promise.all([
-    loadImageElement(data.logo || '/kanha_logo_round.png'),
+    loadImageElement(data.logo || '/kanha_id_logo.jpg'),
     loadImageElement(data.photo),
   ]);
 
   const bgDataUrl = renderCurvedSideDecorDataUrl(680, 1105);
-  const logoDataUrl = renderLogoCircleDataUrl(logoImg);
+  const logoResult = renderLogoRectDataUrl(logoImg);
   const framedPhotoDataUrl = renderFramedVolunteerPhotoDataUrl(photoImg, data.name);
 
   // Base white card + curved side borders
@@ -600,46 +600,72 @@ export async function exportVolunteerIdCardPDF(data: VolunteerIdCardExportData):
   doc.setLineWidth(0.4);
   doc.rect(0.5, 0.5, cardWidth - 1, cardHeight - 1);
 
-  // 1. TOP HEADER: LOGO + FOUNDATION TITLE + RIBBON
-  const logoX = 14;
-  const logoY = 5.5;
-  doc.setFillColor(255, 255, 255);
-  doc.setDrawColor(245, 158, 11);
-  doc.setLineWidth(0.4);
-  doc.circle(logoX + 6, logoY + 6, 6, 'FD');
+  // 1. TOP HEADER: FOUNDATION LOGO + OPTIONAL CUSTOM HEADER TEXT + RIBBON
+  const hasCustomHeaderText = Boolean(
+    (data.org_title && data.org_title.trim()) ||
+      (data.org_subtitle && data.org_subtitle.trim())
+  );
 
-  if (logoDataUrl) {
-    doc.addImage(logoDataUrl, 'PNG', logoX + 0.5, logoY + 0.5, 11, 11);
+  if (hasCustomHeaderText) {
+    if (logoResult) {
+      const boxH = 12.5;
+      const boxW = Math.min(28, boxH * logoResult.aspect);
+      doc.addImage(logoResult.dataUrl, 'PNG', 10, 5.2, boxW, boxH);
+    }
+    const textX = logoResult ? Math.min(42, 12 + Math.min(28, 12.5 * logoResult.aspect)) : 14;
+    if (data.org_title) {
+      doc.setTextColor(30, 77, 43);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(12);
+      doc.text(stripNonAsciiForPdf(data.org_title), textX, 10.2, { maxWidth: cardWidth - textX - 8 });
+    }
+    if (data.org_subtitle) {
+      doc.setTextColor(55, 65, 81);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(7.5);
+      doc.text(stripNonAsciiForPdf(data.org_subtitle), textX, 14.8, { maxWidth: cardWidth - textX - 8 });
+    }
+  } else if (logoResult) {
+    const maxW = 78;
+    const maxH = 16.5;
+    let drawW = maxH * logoResult.aspect;
+    let drawH = maxH;
+    if (drawW > maxW) {
+      drawW = maxW;
+      drawH = maxW / logoResult.aspect;
+    }
+    doc.addImage(logoResult.dataUrl, 'PNG', (cardWidth - drawW) / 2, 3.2 + (maxH - drawH) / 2, drawW, drawH);
   } else {
     doc.setTextColor(30, 77, 43);
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(7.5);
-    doc.text('KSF', logoX + 6, logoY + 7.2, { align: 'center' });
+    doc.setFontSize(12.5);
+    doc.text('KANHA SARTHI FOUNDATION', cardWidth / 2, 12.5, { align: 'center' });
   }
 
-  doc.setTextColor(30, 77, 43);
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(13);
-  doc.text('KANHA SARTHI', 29, 10.5);
-  doc.setTextColor(55, 65, 81);
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(7.8);
-  doc.text('Foundation (Section 8 NGO)', 29, 15);
-
   // Dark ribbon banner strip
-  doc.setFillColor(30, 77, 43);
-  doc.rect(8, 19.5, cardWidth - 16, 4.8, 'F');
-  doc.setTextColor(253, 230, 138);
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(6.6);
-  doc.text('VOLUNTEER IDENTITY CARD', cardWidth / 2, 22.8, { align: 'center' });
+  const ribbonText = stripNonAsciiForPdf(
+    data.ribbon_text !== undefined ? data.ribbon_text : 'VOLUNTEER IDENTITY CARD'
+  ).toUpperCase();
+  if (ribbonText) {
+    doc.setFillColor(30, 77, 43);
+    doc.rect(8, 20.5, cardWidth - 16, 4.8, 'F');
+    doc.setTextColor(253, 230, 138);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(6.6);
+    doc.text(ribbonText, cardWidth / 2, 23.8, { align: 'center', maxWidth: cardWidth - 20 });
+  }
 
-  doc.setTextColor(75, 85, 99);
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(5.8);
-  doc.text('Registered Non-Profit Organization  |  Serving Humanity', cardWidth / 2, 27.6, {
-    align: 'center',
-  });
+  const taglineText = stripNonAsciiForPdf(
+    data.tagline_text !== undefined
+      ? data.tagline_text
+      : 'Registered Section 8 NGO | Serving Humanity'
+  );
+  if (taglineText) {
+    doc.setTextColor(75, 85, 99);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(5.8);
+    doc.text(taglineText, cardWidth / 2, 28.4, { align: 'center', maxWidth: cardWidth - 16 });
+  }
 
   // 2. CIRCULAR PHOTO WITH STAGGERED TWO-TONE RING ARCS
   const ringSize = 48;

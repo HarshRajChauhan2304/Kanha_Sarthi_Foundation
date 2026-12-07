@@ -441,7 +441,11 @@ export default function AdminPanelPage() {
     phone: "",
     address: "",
     photo: "",
-    logo: "/kanha_logo_round.png",
+    logo: "/kanha_id_logo.jpg",
+    org_title: "",
+    org_subtitle: "",
+    ribbon_text: "VOLUNTEER IDENTITY CARD",
+    tagline_text: "Registered Section 8 NGO • Serving Humanity",
     ngo_address: "G 96, Block G, Gamma 2, Greater Noida, U.P., India",
     ngo_email: "kanhasarthifoundation223@gmail.com",
     website: "kanhafoundation.org",
@@ -1987,7 +1991,11 @@ export default function AdminPanelPage() {
       phone: existing?.phone || app.phone || "",
       address: existing?.address || app.city || "",
       photo: existing?.photo || app.profile_photo || "",
-      logo: existing?.logo || "/kanha_logo_round.png",
+      logo: existing?.logo || "/kanha_id_logo.jpg",
+      org_title: existing?.org_title ?? "",
+      org_subtitle: existing?.org_subtitle ?? "",
+      ribbon_text: existing?.ribbon_text ?? "VOLUNTEER IDENTITY CARD",
+      tagline_text: existing?.tagline_text ?? "Registered Section 8 NGO • Serving Humanity",
       ngo_address: existing?.ngo_address || "G 96, Block G, Gamma 2, Greater Noida, U.P., India",
       ngo_email: existing?.ngo_email || "kanhasarthifoundation223@gmail.com",
       website: existing?.website || "kanhafoundation.org",
@@ -1997,19 +2005,12 @@ export default function AdminPanelPage() {
     setIdCardData(defaultCard);
     setIsIdCardModalOpen(true);
 
-    // Enrich with latest Foundation Logo & NGO Contact Info when not manually saved yet
+    // Enrich with latest NGO Contact Info when not manually saved yet (keep /kanha_id_logo.jpg default unless customized)
     try {
-      const [navRes, contactRes, footerRes] = await Promise.all([
-        fetch('/api/navbar', { cache: 'no-store' }).catch(() => null),
+      const [contactRes, footerRes] = await Promise.all([
         fetch('/api/contact-info', { cache: 'no-store' }).catch(() => null),
         fetch('/api/footer', { cache: 'no-store' }).catch(() => null),
       ]);
-
-      let liveLogo = existing?.logo;
-      if (!liveLogo && navRes?.ok) {
-        const navJson = await navRes.json();
-        if (navJson?.logo) liveLogo = navJson.logo;
-      }
 
       let liveAddress = existing?.ngo_address;
       let liveEmail = existing?.ngo_email;
@@ -2033,7 +2034,6 @@ export default function AdminPanelPage() {
 
       setIdCardData((prev) => ({
         ...prev,
-        logo: liveLogo || prev.logo,
         ngo_address: liveAddress || prev.ngo_address,
         ngo_email: liveEmail || prev.ngo_email,
       }));
@@ -8918,19 +8918,106 @@ export default function AdminPanelPage() {
 
                   <div className="pt-2 border-t border-zinc-800 space-y-3">
                     <p className="text-[10px] font-black uppercase tracking-wider text-[#F3A61E]">
-                      Top Logo &amp; Bottom NGO Footer Details
+                      Top Logo &amp; Header Texts (All Editable)
                     </p>
                     <div>
                       <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-wider mb-1">
-                        Foundation Logo URL
+                        Foundation Logo Pic (Upload or URL)
                       </label>
-                      <input
-                        type="text"
-                        value={idCardData.logo || ""}
-                        onChange={(e) => setIdCardData((p) => ({ ...p, logo: e.target.value }))}
-                        className="w-full px-3 py-2 bg-zinc-950 border border-zinc-800 rounded-xl text-white focus:outline-none focus:ring-1 focus:ring-[#52c47c]"
-                      />
+                      <div className="flex flex-wrap gap-2">
+                        <input
+                          type="text"
+                          value={idCardData.logo || ""}
+                          onChange={(e) => setIdCardData((p) => ({ ...p, logo: e.target.value }))}
+                          placeholder="/kanha_id_logo.jpg"
+                          className="flex-1 min-w-[160px] px-3 py-2 bg-zinc-950 border border-zinc-800 rounded-xl text-white focus:outline-none focus:ring-1 focus:ring-[#52c47c]"
+                        />
+                        <input
+                          type="file"
+                          id="idcard-logo-image-upload"
+                          accept="image/*"
+                          className="hidden"
+                          onChange={(e) =>
+                            handleFileUpload(e, (url) =>
+                              setIdCardData((p) => ({ ...p, logo: url }))
+                            )
+                          }
+                        />
+                        <button
+                          type="button"
+                          onClick={() => document.getElementById('idcard-logo-image-upload')?.click()}
+                          className="px-3 py-2 bg-zinc-800 hover:bg-zinc-700 text-white rounded-xl font-bold cursor-pointer shrink-0"
+                        >
+                          Upload Logo Pic
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setIdCardData((p) => ({ ...p, logo: "/kanha_id_logo.jpg" }))}
+                          className="px-2.5 py-2 bg-zinc-900 hover:bg-zinc-800 text-amber-400 border border-zinc-800 rounded-xl font-bold cursor-pointer shrink-0"
+                          title="Use Default Foundation Logo"
+                        >
+                          Default Logo
+                        </button>
+                      </div>
                     </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-wider mb-1">
+                          Header Title <span className="font-normal text-zinc-500">(optional)</span>
+                        </label>
+                        <input
+                          type="text"
+                          value={idCardData.org_title ?? ""}
+                          onChange={(e) => setIdCardData((p) => ({ ...p, org_title: e.target.value }))}
+                          placeholder="Leave blank if logo has text"
+                          className="w-full px-3 py-2 bg-zinc-950 border border-zinc-800 rounded-xl text-white focus:outline-none focus:ring-1 focus:ring-[#52c47c]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-wider mb-1">
+                          Header Subtitle <span className="font-normal text-zinc-500">(optional)</span>
+                        </label>
+                        <input
+                          type="text"
+                          value={idCardData.org_subtitle ?? ""}
+                          onChange={(e) => setIdCardData((p) => ({ ...p, org_subtitle: e.target.value }))}
+                          placeholder="e.g. Section 8 NGO"
+                          className="w-full px-3 py-2 bg-zinc-950 border border-zinc-800 rounded-xl text-white focus:outline-none focus:ring-1 focus:ring-[#52c47c]"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-wider mb-1">
+                          Ribbon Banner Text
+                        </label>
+                        <input
+                          type="text"
+                          value={idCardData.ribbon_text ?? ""}
+                          onChange={(e) => setIdCardData((p) => ({ ...p, ribbon_text: e.target.value }))}
+                          placeholder="VOLUNTEER IDENTITY CARD"
+                          className="w-full px-3 py-2 bg-zinc-950 border border-zinc-800 rounded-xl text-white focus:outline-none focus:ring-1 focus:ring-[#52c47c]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-wider mb-1">
+                          Sub-Ribbon Tagline
+                        </label>
+                        <input
+                          type="text"
+                          value={idCardData.tagline_text ?? ""}
+                          onChange={(e) => setIdCardData((p) => ({ ...p, tagline_text: e.target.value }))}
+                          placeholder="Registered Section 8 NGO • Serving Humanity"
+                          className="w-full px-3 py-2 bg-zinc-950 border border-zinc-800 rounded-xl text-white focus:outline-none focus:ring-1 focus:ring-[#52c47c]"
+                        />
+                      </div>
+                    </div>
+
+                    <p className="text-[10px] font-black uppercase tracking-wider text-[#F3A61E] pt-1">
+                      Bottom NGO Footer Details
+                    </p>
                     <div>
                       <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-wider mb-1">
                         NGO Address (Bottom)
@@ -9172,19 +9259,106 @@ export default function AdminPanelPage() {
 
                   <div className="pt-2 border-t border-zinc-800 space-y-3">
                     <p className="text-[10px] font-black uppercase tracking-wider text-[#F3A61E]">
-                      Top Logo &amp; Bottom NGO Footer Details
+                      Top Logo &amp; Header Texts (All Editable)
                     </p>
                     <div>
                       <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-wider mb-1">
-                        Foundation Logo URL
+                        Foundation Logo Pic (Upload or URL)
                       </label>
-                      <input
-                        type="text"
-                        value={idCardData.logo || ""}
-                        onChange={(e) => setIdCardData((p) => ({ ...p, logo: e.target.value }))}
-                        className="w-full px-3 py-2 bg-zinc-950 border border-zinc-800 rounded-xl text-white focus:outline-none focus:ring-1 focus:ring-[#52c47c]"
-                      />
+                      <div className="flex flex-wrap gap-2">
+                        <input
+                          type="text"
+                          value={idCardData.logo || ""}
+                          onChange={(e) => setIdCardData((p) => ({ ...p, logo: e.target.value }))}
+                          placeholder="/kanha_id_logo.jpg"
+                          className="flex-1 min-w-[160px] px-3 py-2 bg-zinc-950 border border-zinc-800 rounded-xl text-white focus:outline-none focus:ring-1 focus:ring-[#52c47c]"
+                        />
+                        <input
+                          type="file"
+                          id="idcard-logo-image-upload"
+                          accept="image/*"
+                          className="hidden"
+                          onChange={(e) =>
+                            handleFileUpload(e, (url) =>
+                              setIdCardData((p) => ({ ...p, logo: url }))
+                            )
+                          }
+                        />
+                        <button
+                          type="button"
+                          onClick={() => document.getElementById('idcard-logo-image-upload')?.click()}
+                          className="px-3 py-2 bg-zinc-800 hover:bg-zinc-700 text-white rounded-xl font-bold cursor-pointer shrink-0"
+                        >
+                          Upload Logo Pic
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setIdCardData((p) => ({ ...p, logo: "/kanha_id_logo.jpg" }))}
+                          className="px-2.5 py-2 bg-zinc-900 hover:bg-zinc-800 text-amber-400 border border-zinc-800 rounded-xl font-bold cursor-pointer shrink-0"
+                          title="Use Default Foundation Logo"
+                        >
+                          Default Logo
+                        </button>
+                      </div>
                     </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-wider mb-1">
+                          Header Title <span className="font-normal text-zinc-500">(optional)</span>
+                        </label>
+                        <input
+                          type="text"
+                          value={idCardData.org_title ?? ""}
+                          onChange={(e) => setIdCardData((p) => ({ ...p, org_title: e.target.value }))}
+                          placeholder="Leave blank if logo has text"
+                          className="w-full px-3 py-2 bg-zinc-950 border border-zinc-800 rounded-xl text-white focus:outline-none focus:ring-1 focus:ring-[#52c47c]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-wider mb-1">
+                          Header Subtitle <span className="font-normal text-zinc-500">(optional)</span>
+                        </label>
+                        <input
+                          type="text"
+                          value={idCardData.org_subtitle ?? ""}
+                          onChange={(e) => setIdCardData((p) => ({ ...p, org_subtitle: e.target.value }))}
+                          placeholder="e.g. Section 8 NGO"
+                          className="w-full px-3 py-2 bg-zinc-950 border border-zinc-800 rounded-xl text-white focus:outline-none focus:ring-1 focus:ring-[#52c47c]"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-wider mb-1">
+                          Ribbon Banner Text
+                        </label>
+                        <input
+                          type="text"
+                          value={idCardData.ribbon_text ?? ""}
+                          onChange={(e) => setIdCardData((p) => ({ ...p, ribbon_text: e.target.value }))}
+                          placeholder="VOLUNTEER IDENTITY CARD"
+                          className="w-full px-3 py-2 bg-zinc-950 border border-zinc-800 rounded-xl text-white focus:outline-none focus:ring-1 focus:ring-[#52c47c]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-wider mb-1">
+                          Sub-Ribbon Tagline
+                        </label>
+                        <input
+                          type="text"
+                          value={idCardData.tagline_text ?? ""}
+                          onChange={(e) => setIdCardData((p) => ({ ...p, tagline_text: e.target.value }))}
+                          placeholder="Registered Section 8 NGO • Serving Humanity"
+                          className="w-full px-3 py-2 bg-zinc-950 border border-zinc-800 rounded-xl text-white focus:outline-none focus:ring-1 focus:ring-[#52c47c]"
+                        />
+                      </div>
+                    </div>
+
+                    <p className="text-[10px] font-black uppercase tracking-wider text-[#F3A61E] pt-1">
+                      Bottom NGO Footer Details
+                    </p>
                     <div>
                       <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-wider mb-1">
                         NGO Address (Bottom)
