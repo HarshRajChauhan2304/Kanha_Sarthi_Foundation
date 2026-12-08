@@ -3,8 +3,10 @@ import autoTable from 'jspdf-autotable';
 import {
   EventAttendanceRecord,
   FoundationEvent,
+  LeaveRequestRecord,
   enumerateEventDates,
   formatEventDate,
+  resolveAttendanceVerification,
 } from './events-attendance';
 
 function formatShortDate(dateStr?: string): string {
@@ -783,12 +785,23 @@ export async function exportVolunteerIdCardPDF(data: VolunteerIdCardExportData):
 
 export function exportEventAttendanceReportPDF(
   event: FoundationEvent,
-  attendanceRecords: EventAttendanceRecord[]
+  attendanceRecords: EventAttendanceRecord[],
+  options?: {
+    allEvents?: FoundationEvent[];
+    allBeneficiaries?: ExportableBeneficiary[];
+    leaveRequests?: LeaveRequestRecord[];
+  }
 ): void {
   const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
   const eventDates = enumerateEventDates(event.start_date, event.end_date);
   const eventAttendance = attendanceRecords.filter((r) => Number(r.event_id) === Number(event.id));
   const generatedAt = new Date().toLocaleString('en-IN');
+
+  const allEvents = options?.allEvents || [event];
+  const allBeneficiaries = options?.allBeneficiaries || [];
+  const eventLeaves = (options?.leaveRequests || []).filter(
+    (l) => l.event_id && Number(l.event_id) === Number(event.id)
+  );
 
   // Header Banner
   doc.setFillColor(30, 77, 43);
@@ -816,22 +829,45 @@ export function exportEventAttendanceReportPDF(
   const totalLate = eventAttendance.filter((a) => a.status === 'Late').length;
   const totalAbsent = eventAttendance.filter((a) => a.status === 'Absent').length;
   const totalExcused = eventAttendance.filter((a) => a.status === 'Excused').length;
+  const totalVerified = eventAttendance.filter(
+    (a) => resolveAttendanceVerification(a) === 'Verified'
+  ).length;
+  const totalPending = eventAttendance.filter(
+    (a) => resolveAttendanceVerification(a) === 'Pending'
+  ).length;
+
+  const linkedBenIds = Array.isArray(event.report?.beneficiary_ids)
+    ? event.report!.beneficiary_ids!.map((id) => String(id))
+    : [];
+  const linkedBenDetails = Array.isArray(event.report?.beneficiaries_served_details)
+    ? event.report!.beneficiaries_served_details!
+    : [];
+  const causesCovered = Array.isArray(event.report?.causes_covered)
+    ? event.report!.causes_covered!
+    : [];
 
   const metaRows: [string, string][] = [
     ['Event Title & Category', stripNonAsciiForPdf(`${event.title} (${event.category || 'General Drive'})`)],
     ['Status & Schedule', stripNonAsciiForPdf(`${event.status} | ${dateRangeText}${event.start_time ? ` (${event.start_time}${event.end_time ? ` - ${event.end_time}` : ''})` : ''}`)],
     ['Venue / Location', stripNonAsciiForPdf(event.location || '-')],
-    ['Assigned Members & Marks', `${(event.assigned_members || []).length} Assigned | ${eventAttendance.length} Attendance Entries (Present: ${totalPresent}, Late: ${totalLate}, Absent: ${totalAbsent}, Excused: ${totalExcused})`],
+    [
+      'Assigned & Attendance Verification',
+      `${(event.assigned_members || []).length} Assigned | ${eventAttendance.length} Marks (Present: ${totalPresent}, Late: ${totalLate}, Absent: ${totalAbsent}, Excused: ${totalExcused}) | Verified: ${totalVerified}, Pending: ${totalPending}`,
+    ],
   ];
 
   if (event.description) {
     metaRows.push(['Event Description', stripNonAsciiForPdf(event.description)]);
   }
-  if (event.report?.beneficiaries_served || event.report?.budget_spent) {
+  if (causesCovered.length > 0) {
+    metaRows.push(['Causes Covered', stripNonAsciiForPdf(causesCovered.join(', '))]);
+  }
+  if (event.report?.beneficiaries_served || linkedBenIds.length > 0 || event.report?.budget_spent) {
+    const benLabel = event.report?.beneficiaries_served || (linkedBenIds.length > 0 ? `${linkedBenIds.length} Registered Beneficiaries` : '-');
     metaRows.push([
-      'Impact & Budget',
+      'Beneficiaries & Budget',
       stripNonAsciiForPdf(
-        `Beneficiaries Served: ${event.report?.beneficiaries_served || '-'}  |  Budget Spent: ${event.report?.budget_spent || '-'}`
+        `Beneficiaries Served: ${benLabel} (Linked Records: ${Math.max(linkedBenIds.length, linkedBenDetails.length)})  |  Budget Spent: ${event.report?.budget_spent || '-'}`
       ),
     ]);
   }
@@ -976,16 +1012,20 @@ export function exportEventAttendanceReportPDF(
       a.date !== b.date ? a.date.localeCompare(b.date) : (a.member_name || '').localeCompare(b.member_name || '')
     );
 
-    const logRows = sortedLog.map((r, idx) => [
-      String(idx + 1),
-      stripNonAsciiForPdf(formatEventDate(r.date)),
-      stripNonAsciiForPdf(r.member_name),
-      stripNonAsciiForPdf(r.member_role),
-      stripNonAsciiForPdf(r.status),
-      stripNonAsciiForPdf(r.check_in_time || '-'),
-      stripNonAsciiForPdf(r.remarks || '-'),
-      stripNonAsciiForPdf(r.marked_by_email || r.marked_by_role || '-'),
-    ]);
+    const logRows = sortedLog.map((r, idx) => {
+      const vStatus = resolveAttendanceVerification(r);
+      return [
+        String(idx + 1),
+        stripNonAsciiForPdf(formatEventDate(r.date)),
+        stripNonAsciiForPdf(r.member_name),
+        stripNonAsciiForPdf(r.member_role),
+        stripNonAsciiForPdf(r.status),
+        stripNonAsciiForPdf(`${vStatus}${r.verified_by ? ` (${r.verified_by})` : ''}`),
+        stripNonAsciiForPdf(r.check_in_time || '-'),
+        stripNonAsciiForPdf(r.remarks || '-'),
+        stripNonAsciiForPdf(r.marked_by_email || r.marked_by_role || '-'),
+      ];
+    });
 
     if (cursorY > 165) {
       doc.addPage();
@@ -995,7 +1035,7 @@ export function exportEventAttendanceReportPDF(
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(10);
     doc.setTextColor(30, 77, 43);
-    doc.text('PARTICULAR DATE-WISE ATTENDANCE LOG', 14, cursorY);
+    doc.text('PARTICULAR DATE-WISE ATTENDANCE LOG (WITH ADMIN VERIFICATION)', 14, cursorY);
 
     autoTable(doc, {
       startY: cursorY + 2.5,
@@ -1005,12 +1045,13 @@ export function exportEventAttendanceReportPDF(
         'Member Name',
         'Role',
         'Status',
+        'Admin Verification',
         'Check-In',
         'Remarks',
         'Marked By',
       ]],
       body: logRows,
-      styles: { fontSize: 7.4, cellPadding: 2.0, overflow: 'linebreak' },
+      styles: { fontSize: 7.2, cellPadding: 2.0, overflow: 'linebreak' },
       headStyles: { fillColor: [243, 166, 30], textColor: [0, 0, 0], fontStyle: 'bold' },
       alternateRowStyles: { fillColor: [250, 250, 250] },
       didDrawPage: (data) => {
@@ -1023,6 +1064,164 @@ export function exportEventAttendanceReportPDF(
           pageHeight - 6
         );
       },
+    });
+
+    cursorY = ((doc as any).lastAutoTable?.finalY || cursorY + 30) + 7;
+  }
+
+  // Linked Beneficiaries & Causes Impact Table
+  const mergedBeneficiariesMap = new Map<
+    string,
+    {
+      id: string;
+      name: string;
+      phone: string;
+      address: string;
+      causes: string;
+      eventsList: string;
+      verification: string;
+    }
+  >();
+
+  for (const d of linkedBenDetails) {
+    const idStr = String(d.beneficiary_id);
+    const live = allBeneficiaries.find((b) => String(b.id) === idStr);
+    const resolved = live ? resolveBeneficiaryFields(live) : null;
+    const benEvents = allEvents
+      .filter((ev) =>
+        (ev.report?.beneficiary_ids || []).some((bid) => String(bid) === idStr)
+      )
+      .map((ev) => ev.title);
+    const causes = [
+      d.cause_title,
+      ...(Array.isArray(d.causes_donated) ? d.causes_donated : []),
+      ...(resolved ? [resolved.cause] : []),
+    ].filter((c, i, arr) => Boolean(c) && arr.indexOf(c) === i);
+
+    mergedBeneficiariesMap.set(idStr, {
+      id: idStr,
+      name: resolved?.name || d.name || 'Beneficiary',
+      phone: resolved?.phone || d.phone || '-',
+      address: resolved?.address || d.address || '-',
+      causes: causes.join(', ') || '-',
+      eventsList: benEvents.length > 0 ? benEvents.join(' | ') : event.title,
+      verification: resolved?.status || d.verification_status || 'Verified',
+    });
+  }
+
+  for (const idStr of linkedBenIds) {
+    if (mergedBeneficiariesMap.has(idStr)) continue;
+    const live = allBeneficiaries.find((b) => String(b.id) === idStr);
+    const resolved = live ? resolveBeneficiaryFields(live) : null;
+    const benEvents = allEvents
+      .filter((ev) =>
+        (ev.report?.beneficiary_ids || []).some((bid) => String(bid) === idStr)
+      )
+      .map((ev) => ev.title);
+
+    mergedBeneficiariesMap.set(idStr, {
+      id: idStr,
+      name: resolved?.name || `Beneficiary #${idStr}`,
+      phone: resolved?.phone || '-',
+      address: resolved?.address || '-',
+      causes: resolved?.cause || '-',
+      eventsList: benEvents.length > 0 ? benEvents.join(' | ') : event.title,
+      verification: resolved?.status || 'Verified',
+    });
+  }
+
+  const linkedRows = Array.from(mergedBeneficiariesMap.values());
+  if (linkedRows.length > 0) {
+    if (cursorY > 165) {
+      doc.addPage();
+      cursorY = 16;
+    }
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(10);
+    doc.setTextColor(30, 77, 43);
+    doc.text(
+      `BENEFICIARIES SERVED IN THIS EVENT (${linkedRows.length} LINKED RECORDS)`,
+      14,
+      cursorY
+    );
+
+    autoTable(doc, {
+      startY: cursorY + 2.5,
+      head: [[
+        'S.No.',
+        'Beneficiary Name',
+        'Phone',
+        'Address',
+        'Causes Benefited',
+        'Events Benefited In',
+        'Verification',
+      ]],
+      body: linkedRows.map((b, idx) => [
+        String(idx + 1),
+        stripNonAsciiForPdf(b.name),
+        stripNonAsciiForPdf(b.phone),
+        stripNonAsciiForPdf(b.address),
+        stripNonAsciiForPdf(b.causes),
+        stripNonAsciiForPdf(b.eventsList),
+        stripNonAsciiForPdf(b.verification),
+      ]),
+      styles: { fontSize: 7.3, cellPadding: 2.0, overflow: 'linebreak', valign: 'top' },
+      headStyles: { fillColor: [30, 77, 43], textColor: 255, fontStyle: 'bold' },
+      alternateRowStyles: { fillColor: [246, 250, 247] },
+      didDrawPage: (data) => {
+        const pageHeight = doc.internal.pageSize.getHeight();
+        doc.setFontSize(7.5);
+        doc.setTextColor(120, 120, 120);
+        doc.text(
+          `Kanha Sarthi Foundation - Event Management & Attendance Report | Page ${data.pageNumber}`,
+          14,
+          pageHeight - 6
+        );
+      },
+    });
+
+    cursorY = ((doc as any).lastAutoTable?.finalY || cursorY + 25) + 7;
+  }
+
+  // Event Leave Requests Table
+  if (eventLeaves.length > 0) {
+    if (cursorY > 165) {
+      doc.addPage();
+      cursorY = 16;
+    }
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(10);
+    doc.setTextColor(30, 77, 43);
+    doc.text(`MEMBER LEAVE REQUESTS FOR THIS EVENT (${eventLeaves.length})`, 14, cursorY);
+
+    autoTable(doc, {
+      startY: cursorY + 2.5,
+      head: [[
+        'S.No.',
+        'Member Name',
+        'Role',
+        'Leave Dates',
+        'Type',
+        'Reason',
+        'Admin Status',
+        'Admin Remarks',
+      ]],
+      body: eventLeaves.map((l, idx) => [
+        String(idx + 1),
+        stripNonAsciiForPdf(l.member_name),
+        stripNonAsciiForPdf(l.member_role),
+        stripNonAsciiForPdf(
+          l.start_date === l.end_date
+            ? formatEventDate(l.start_date)
+            : `${formatEventDate(l.start_date)} - ${formatEventDate(l.end_date)}`
+        ),
+        stripNonAsciiForPdf(l.leave_type || 'Leave'),
+        stripNonAsciiForPdf(l.reason),
+        stripNonAsciiForPdf(l.status),
+        stripNonAsciiForPdf(l.admin_remarks || '-'),
+      ]),
+      styles: { fontSize: 7.3, cellPadding: 2.0, overflow: 'linebreak' },
+      headStyles: { fillColor: [243, 166, 30], textColor: [0, 0, 0], fontStyle: 'bold' },
     });
   }
 

@@ -6,8 +6,10 @@ import { logAuditEvent } from '@/lib/audit-logger';
 import { getClientIp } from '@/lib/rate-limiter';
 import {
   AssignedEventMember,
+  EventReportDetails,
   EventStatus,
   FoundationEvent,
+  LinkedEventBeneficiary,
 } from '@/lib/events-attendance';
 
 export const dynamic = 'force-dynamic';
@@ -46,6 +48,74 @@ function normalizeStatus(status?: string): EventStatus {
     return s;
   }
   return 'Upcoming';
+}
+
+function normalizeEventReport(
+  rawReport: any,
+  nowIso: string,
+  actorEmail: string
+): EventReportDetails | undefined {
+  if (!rawReport || typeof rawReport !== 'object') return undefined;
+
+  const rawDetails = Array.isArray(rawReport.beneficiaries_served_details)
+    ? rawReport.beneficiaries_served_details
+    : [];
+  const seenBen = new Set<string>();
+  const cleanDetails: LinkedEventBeneficiary[] = [];
+  for (const item of rawDetails) {
+    if (!item || item.beneficiary_id === undefined || item.beneficiary_id === null) continue;
+    const idKey = String(item.beneficiary_id);
+    if (seenBen.has(idKey)) continue;
+    seenBen.add(idKey);
+    cleanDetails.push({
+      beneficiary_id: item.beneficiary_id,
+      name: sanitizeString(item.name || 'Beneficiary', 120),
+      cause_title: sanitizeString(item.cause_title || '', 160),
+      cause_type: sanitizeString(item.cause_type || '', 60),
+      causes_donated: Array.isArray(item.causes_donated)
+        ? item.causes_donated.slice(0, 20).map((c: any) => sanitizeString(String(c), 120))
+        : [],
+      phone: sanitizeString(item.phone || '', 40),
+      address: sanitizeString(item.address || '', 240),
+      verification_status: sanitizeString(item.verification_status || '', 40),
+    });
+  }
+
+  const rawIds = Array.isArray(rawReport.beneficiary_ids) ? rawReport.beneficiary_ids : [];
+  const idSet = new Set<string>(cleanDetails.map((d) => String(d.beneficiary_id)));
+  const cleanIds: (number | string)[] = cleanDetails.map((d) => d.beneficiary_id);
+  for (const bid of rawIds) {
+    if (bid === undefined || bid === null || bid === '') continue;
+    const key = String(bid);
+    if (!idSet.has(key)) {
+      idSet.add(key);
+      cleanIds.push(bid);
+    }
+  }
+
+  const rawCauses = Array.isArray(rawReport.causes_covered) ? rawReport.causes_covered : [];
+  const cleanCauses: string[] = [];
+  const seenCauses = new Set<string>();
+  for (const c of rawCauses) {
+    const clean = sanitizeString(String(c || ''), 160);
+    if (clean && !seenCauses.has(clean)) {
+      seenCauses.add(clean);
+      cleanCauses.push(clean);
+    }
+  }
+
+  return {
+    summary: sanitizeString(rawReport.summary || '', 2000),
+    highlights: sanitizeString(rawReport.highlights || '', 1500),
+    beneficiaries_served: sanitizeString(rawReport.beneficiaries_served || '', 120),
+    beneficiary_ids: cleanIds,
+    beneficiaries_served_details: cleanDetails,
+    causes_covered: cleanCauses,
+    budget_spent: sanitizeString(rawReport.budget_spent || '', 80),
+    outcomes: sanitizeString(rawReport.outcomes || '', 1500),
+    updated_at: nowIso,
+    updated_by: actorEmail || 'admin',
+  };
 }
 
 // GET events (Admin & Volunteer)
@@ -132,17 +202,7 @@ export async function POST(request: Request) {
       end_time: sanitizeString(body.end_time || '', 30),
       status: normalizeStatus(body.status),
       assigned_members: normalizeAssignedMembers(body.assigned_members),
-      report: body.report
-        ? {
-            summary: sanitizeString(body.report.summary || '', 2000),
-            highlights: sanitizeString(body.report.highlights || '', 1500),
-            beneficiaries_served: sanitizeString(body.report.beneficiaries_served || '', 80),
-            budget_spent: sanitizeString(body.report.budget_spent || '', 80),
-            outcomes: sanitizeString(body.report.outcomes || '', 1500),
-            updated_at: nowIso,
-            updated_by: auth.user?.email || 'admin',
-          }
-        : undefined,
+      report: normalizeEventReport(body.report, nowIso, auth.user?.email || 'admin'),
       created_by: auth.user?.email || 'admin',
       created_at: nowIso,
       updated_at: nowIso,
@@ -219,15 +279,7 @@ export async function PUT(request: Request) {
           : existing.assigned_members,
       report:
         body.report !== undefined
-          ? {
-              summary: sanitizeString(body.report?.summary || '', 2000),
-              highlights: sanitizeString(body.report?.highlights || '', 1500),
-              beneficiaries_served: sanitizeString(body.report?.beneficiaries_served || '', 80),
-              budget_spent: sanitizeString(body.report?.budget_spent || '', 80),
-              outcomes: sanitizeString(body.report?.outcomes || '', 1500),
-              updated_at: nowIso,
-              updated_by: auth.user?.email || 'admin',
-            }
+          ? normalizeEventReport(body.report, nowIso, auth.user?.email || 'admin')
           : existing.report,
       updated_at: nowIso,
     };

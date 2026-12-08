@@ -6,9 +6,11 @@ import { logAuditEvent } from '@/lib/audit-logger';
 import { getClientIp } from '@/lib/rate-limiter';
 import {
   AttendanceStatus,
+  AttendanceVerificationStatus,
   EventAttendanceRecord,
   FoundationEvent,
   isDateWithinEventRange,
+  resolveAttendanceVerification,
 } from '@/lib/events-attendance';
 
 export const dynamic = 'force-dynamic';
@@ -21,6 +23,14 @@ function normalizeAttendanceStatus(val?: string): AttendanceStatus {
   const s = String(val || '').trim();
   if (s === 'Present' || s === 'Absent' || s === 'Late' || s === 'Excused') return s;
   return 'Present';
+}
+
+function normalizeVerificationStatus(val?: string): AttendanceVerificationStatus | null {
+  const s = String(val || '').trim().toLowerCase();
+  if (s === 'verified' || s === 'approved') return 'Verified';
+  if (s === 'rejected') return 'Rejected';
+  if (s === 'pending') return 'Pending';
+  return null;
 }
 
 // GET attendance records (Admin & Volunteer; filterable by event_id and date)
@@ -47,6 +57,11 @@ export async function GET(request: Request) {
     if (date) {
       list = list.filter((r) => r.date === date);
     }
+
+    list = list.map((r) => ({
+      ...r,
+      verification_status: resolveAttendanceVerification(r),
+    }));
 
     list.sort((a, b) => {
       if (a.date !== b.date) return b.date.localeCompare(a.date);
@@ -176,6 +191,21 @@ export async function POST(request: Request) {
       const checkInTime = sanitizeString(entry.check_in_time || '', 30);
       const remarks = sanitizeString(entry.remarks || '', 300);
 
+      // Admin-marked attendance is automatically Verified unless explicitly overridden.
+      // Member/Volunteer-marked attendance ALWAYS starts Pending until verified by Admin.
+      let verificationStatus: AttendanceVerificationStatus = 'Pending';
+      let verifiedBy = '';
+      let verifiedAt = '';
+      let verificationNotes = '';
+
+      if (isAdmin) {
+        const reqVerify = normalizeVerificationStatus(entry.verification_status);
+        verificationStatus = reqVerify || 'Verified';
+        verifiedBy = verificationStatus !== 'Pending' ? actorEmail : '';
+        verifiedAt = verificationStatus !== 'Pending' ? nowIso : '';
+        verificationNotes = sanitizeString(entry.verification_notes || '', 300);
+      }
+
       const existingIdx = list.findIndex(
         (r) =>
           Number(r.event_id) === eventId &&
@@ -193,6 +223,10 @@ export async function POST(request: Request) {
           status,
           check_in_time: checkInTime || list[existingIdx].check_in_time || '',
           remarks,
+          verification_status: verificationStatus,
+          verified_by: verifiedBy,
+          verified_at: verifiedAt,
+          verification_notes: verificationNotes,
           marked_by_email: actorEmail,
           marked_by_role: actorRole,
           marked_at: nowIso,
@@ -212,6 +246,10 @@ export async function POST(request: Request) {
           status,
           check_in_time: checkInTime,
           remarks,
+          verification_status: verificationStatus,
+          verified_by: verifiedBy,
+          verified_at: verifiedAt,
+          verification_notes: verificationNotes,
           marked_by_email: actorEmail,
           marked_by_role: actorRole,
           marked_at: nowIso,
@@ -241,6 +279,108 @@ export async function POST(request: Request) {
   } catch (err: any) {
     return NextResponse.json(
       { success: false, error: err?.message || 'Failed to save attendance' },
+      { status: 500 }
+    );
+  }
+}
+
+// PATCH: Admin-Only Attendance Verification (single record ID, array of IDs, or bulk event_id/date)
+export async function PATCH(request: Request) {
+  const auth = await requireAuth(request, ['admin']);
+  if (!auth.authorized) {
+    return NextResponse.json(
+      { success: false, error: auth.error || 'Only Admin can verify attendance records' },
+      { status: auth.status }
+    );
+  }
+
+  try {
+    const body = await request.json();
+    const targetStatus = normalizeVerificationStatus(body?.verification_status);
+    if (!targetStatus) {
+      return NextResponse.json(
+        { success: false, error: 'Valid verification_status (Verified, Pending, or Rejected) is required.' },
+        { status: 400 }
+      );
+    }
+
+    const adminEmail = auth.user?.email || 'admin';
+    const nowIso = new Date().toISOString();
+    const notes =
+      body?.verification_notes !== undefined
+        ? sanitizeString(body.verification_notes || '', 300)
+        : undefined;
+
+    const existingRecords = await getResilientData<EventAttendanceRecord[]>(ATTENDANCE_FILE, []);
+    const list = Array.isArray(existingRecords) ? [...existingRecords] : [];
+
+    const idSet = new Set<string>(
+      Array.isArray(body?.ids)
+        ? body.ids.map((x: any) => String(x))
+        : body?.id !== undefined && body?.id !== null && body?.id !== ''
+        ? [String(body.id)]
+        : []
+    );
+    const bulkEventId = body?.event_id ? Number(body.event_id) : null;
+    const bulkDate = body?.date ? String(body.date).trim() : null;
+    const onlyPending = body?.only_pending !== false;
+
+    if (idSet.size === 0 && !bulkEventId) {
+      return NextResponse.json(
+        { success: false, error: 'Provide attendance id(s) or event_id to verify.' },
+        { status: 400 }
+      );
+    }
+
+    let updatedCount = 0;
+    const updatedRecords: EventAttendanceRecord[] = [];
+
+    const nextList = list.map((rec) => {
+      let matches = false;
+      if (idSet.size > 0) {
+        matches = idSet.has(String(rec.id));
+      } else if (bulkEventId) {
+        const sameEvent = Number(rec.event_id) === bulkEventId;
+        const sameDate = !bulkDate || rec.date === bulkDate;
+        const currentVer = resolveAttendanceVerification(rec);
+        matches = sameEvent && sameDate && (!onlyPending || currentVer === 'Pending');
+      }
+
+      if (!matches) return rec;
+
+      updatedCount += 1;
+      const updated: EventAttendanceRecord = {
+        ...rec,
+        verification_status: targetStatus,
+        verified_by: targetStatus !== 'Pending' ? adminEmail : '',
+        verified_at: targetStatus !== 'Pending' ? nowIso : '',
+        verification_notes: notes !== undefined ? notes : rec.verification_notes || '',
+      };
+      updatedRecords.push(updated);
+      return updated;
+    });
+
+    await saveResilientFallback(ATTENDANCE_FILE, nextList);
+
+    logAuditEvent({
+      eventType: 'ADMIN_OPERATION',
+      severity: 'info',
+      actorEmail: adminEmail,
+      actorRole: 'admin',
+      ipAddress: getClientIp(request),
+      action: `Admin set verification_status=${targetStatus} on ${updatedCount} attendance record(s)`,
+      status: 'SUCCESS',
+    });
+
+    return NextResponse.json({
+      success: true,
+      updatedCount,
+      record: updatedRecords[0] || null,
+      records: updatedRecords,
+    });
+  } catch (err: any) {
+    return NextResponse.json(
+      { success: false, error: err?.message || 'Failed to verify attendance' },
       { status: 500 }
     );
   }

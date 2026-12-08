@@ -7,6 +7,11 @@ import { compressImage } from '@/lib/compress-image';
 import BirthdayWishModal from "@/components/BirthdayWishModal";
 import VolunteerIdCard, { VolunteerIdCardData } from "@/components/VolunteerIdCard";
 import { exportVolunteerIdCardPDF } from "@/lib/report-export";
+import {
+  FoundationEvent,
+  LeaveRequestRecord,
+  formatEventDate,
+} from "@/lib/events-attendance";
 
 interface Volunteer {
   id: number;
@@ -158,6 +163,18 @@ export default function VolunteerProfilePage() {
   const [isViewProofModalOpen, setIsViewProofModalOpen] = useState(false);
   const [viewingTaskProof, setViewingTaskProof] = useState<any | null>(null);
 
+  // Events & Leave Requests for Member End
+  const [assignedEvents, setAssignedEvents] = useState<FoundationEvent[]>([]);
+  const [allEventsList, setAllEventsList] = useState<FoundationEvent[]>([]);
+  const [myLeaveRequests, setMyLeaveRequests] = useState<LeaveRequestRecord[]>([]);
+  const [leaveEventId, setLeaveEventId] = useState("");
+  const [leaveStartDate, setLeaveStartDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [leaveEndDate, setLeaveEndDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [leaveType, setLeaveType] = useState("Personal / Family");
+  const [leaveReason, setLeaveReason] = useState("");
+  const [submittingLeave, setSubmittingLeave] = useState(false);
+  const [leaveFeedbackMsg, setLeaveFeedbackMsg] = useState("");
+
   const fetchTasks = async (volId: number, email?: string) => {
     try {
       setTasksLoading(true);
@@ -253,6 +270,88 @@ export default function VolunteerProfilePage() {
     }
   };
 
+  const fetchEventsAndLeaves = async (vol: Volunteer) => {
+    try {
+      const [evRes, leaveRes] = await Promise.all([
+        fetch("/api/events", { cache: "no-store" }),
+        fetch("/api/leave", { cache: "no-store" }),
+      ]);
+      if (evRes.ok) {
+        const evData: FoundationEvent[] = await evRes.json();
+        if (Array.isArray(evData)) {
+          setAllEventsList(evData);
+          const volEmail = String(vol.email || "").toLowerCase().trim();
+          const mine = evData.filter((ev) =>
+            (ev.assigned_members || []).some(
+              (m) =>
+                m.member_key === `vol-${vol.id}` ||
+                Number(m.volunteer_id) === Number(vol.id) ||
+                (volEmail && String(m.email || "").toLowerCase().trim() === volEmail)
+            )
+          );
+          setAssignedEvents(mine);
+        }
+      }
+      if (leaveRes.ok) {
+        const lData = await leaveRes.json();
+        if (Array.isArray(lData)) {
+          setMyLeaveRequests(lData);
+        }
+      }
+    } catch (e) {
+      console.error("Error loading events/leaves:", e);
+    }
+  };
+
+  const handleSubmitProfileLeave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!volunteer || !leaveStartDate || !leaveReason.trim()) return;
+    setSubmittingLeave(true);
+    setLeaveFeedbackMsg("");
+    try {
+      const evMatch = leaveEventId
+        ? allEventsList.find((ev) => String(ev.id) === String(leaveEventId))
+        : null;
+      const res = await fetch("/api/leave", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          event_id: evMatch ? evMatch.id : null,
+          event_title: evMatch ? evMatch.title : "General Leave",
+          member_role: volunteer.role || volunteer.id_card?.role || "Volunteer",
+          member_name: volunteer.name,
+          member_phone: volunteer.phone,
+          start_date: leaveStartDate,
+          end_date: leaveEndDate || leaveStartDate,
+          leave_type: leaveType,
+          reason: leaveReason.trim(),
+        }),
+      });
+      const json = await res.json();
+      if (res.ok && json.success) {
+        setLeaveReason("");
+        setLeaveFeedbackMsg("✅ Leave request sent to Admin for approval!");
+        await fetchEventsAndLeaves(volunteer);
+      } else {
+        setLeaveFeedbackMsg(json.error || "Failed submitting leave request.");
+      }
+    } catch {
+      setLeaveFeedbackMsg("Error submitting leave request.");
+    } finally {
+      setSubmittingLeave(false);
+    }
+  };
+
+  const handleCancelProfileLeave = async (id: number) => {
+    if (!volunteer) return;
+    try {
+      const res = await fetch(`/api/leave?id=${id}`, { method: "DELETE" });
+      if (res.ok) {
+        await fetchEventsAndLeaves(volunteer);
+      }
+    } catch {}
+  };
+
   // Verify login session strictly via server HttpOnly cookie on mount
   useEffect(() => {
     if (isSessionExpired()) {
@@ -269,6 +368,7 @@ export default function VolunteerProfilePage() {
         setIsLoggedIn(true);
         fetchTasks(vol.id, vol.email);
         fetchVolunteerDonations(vol.email, vol.phone, vol.name);
+        fetchEventsAndLeaves(vol);
       } else {
         setIsLoggedIn(false);
         setVolunteer(null);
@@ -927,6 +1027,182 @@ export default function VolunteerProfilePage() {
                               </button>
                             )}
                           </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* My Assigned Events & Leave Request Section */}
+                <div className="border-t border-zinc-800/80 pt-6 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h3 className="text-sm font-black uppercase tracking-wider text-[#52c47c] flex items-center gap-2">
+                        📅 My Event Attendance &amp; Leave Request
+                      </h3>
+                      <p className="text-[11px] text-zinc-400 mt-0.5">
+                        View assigned events, mark event-wise daily attendance, or request leave from Admin.
+                      </p>
+                    </div>
+                    <a
+                      href="/attendance"
+                      className="px-4 py-2 bg-[#1E4D2B] hover:bg-[#15381E] text-white text-[11px] font-black uppercase rounded-xl shadow border border-[#52c47c]/30"
+                    >
+                      📋 Open Event Attendance Portal ↗
+                    </a>
+                  </div>
+
+                  {assignedEvents.length > 0 && (
+                    <div className="flex flex-wrap gap-2">
+                      {assignedEvents.map((ev) => (
+                        <a
+                          key={ev.id}
+                          href="/attendance"
+                          className="px-3 py-2 rounded-xl bg-emerald-950/35 border border-emerald-500/30 text-xs hover:border-[#52c47c] transition-colors"
+                        >
+                          <span className="font-black text-white block">{ev.title}</span>
+                          <span className="text-[10px] text-zinc-400">
+                            {formatEventDate(ev.start_date)}
+                            {ev.end_date && ev.end_date !== ev.start_date
+                              ? ` → ${formatEventDate(ev.end_date)}`
+                              : ""}
+                          </span>
+                        </a>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Quick Leave Request Form */}
+                  <form
+                    onSubmit={handleSubmitProfileLeave}
+                    className="p-4 rounded-2xl bg-zinc-950/60 border border-zinc-800 space-y-3 text-xs"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[11px] font-black uppercase tracking-wider text-[#F3A61E]">
+                        📝 Apply for Leave
+                      </span>
+                      {leaveFeedbackMsg && (
+                        <span className="text-[11px] font-bold text-[#52c47c]">
+                          {leaveFeedbackMsg}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                      <select
+                        value={leaveEventId}
+                        onChange={(e) => setLeaveEventId(e.target.value)}
+                        className="px-3 py-2 bg-zinc-900 border border-zinc-800 rounded-xl text-white"
+                      >
+                        <option value="">General Leave (All Events)</option>
+                        {allEventsList.map((ev) => (
+                          <option key={ev.id} value={String(ev.id)}>
+                            {ev.title}
+                          </option>
+                        ))}
+                      </select>
+                      <select
+                        value={leaveType}
+                        onChange={(e) => setLeaveType(e.target.value)}
+                        className="px-3 py-2 bg-zinc-900 border border-zinc-800 rounded-xl text-white"
+                      >
+                        <option value="Personal / Family">Personal / Family</option>
+                        <option value="Sick / Medical Leave">Sick / Medical Leave</option>
+                        <option value="Academic / Exam">Academic / Exam</option>
+                        <option value="Emergency">Emergency</option>
+                        <option value="Other">Other</option>
+                      </select>
+                      <input
+                        type="date"
+                        required
+                        value={leaveStartDate}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setLeaveStartDate(val);
+                          if (/^\d{4}-\d{2}-\d{2}$/.test(val) && (!leaveEndDate || leaveEndDate < val)) {
+                            setLeaveEndDate(val);
+                          }
+                        }}
+                        onClick={(e) => {
+                          try {
+                            (e.currentTarget as HTMLInputElement & { showPicker?: () => void }).showPicker?.();
+                          } catch {}
+                        }}
+                        style={{ colorScheme: "dark" }}
+                        className="px-3 py-2 bg-zinc-900 border border-zinc-800 rounded-xl text-white cursor-pointer [color-scheme:dark]"
+                      />
+                      <input
+                        type="date"
+                        required
+                        value={leaveEndDate}
+                        onChange={(e) => setLeaveEndDate(e.target.value)}
+                        onClick={(e) => {
+                          try {
+                            (e.currentTarget as HTMLInputElement & { showPicker?: () => void }).showPicker?.();
+                          } catch {}
+                        }}
+                        style={{ colorScheme: "dark" }}
+                        className="px-3 py-2 bg-zinc-900 border border-zinc-800 rounded-xl text-white cursor-pointer [color-scheme:dark]"
+                      />
+                    </div>
+
+                    <div className="flex flex-col sm:flex-row gap-2">
+                      <input
+                        type="text"
+                        required
+                        value={leaveReason}
+                        onChange={(e) => setLeaveReason(e.target.value)}
+                        placeholder="Write leave reason *..."
+                        className="flex-1 px-3 py-2 bg-zinc-900 border border-zinc-800 rounded-xl text-white"
+                      />
+                      <button
+                        type="submit"
+                        disabled={submittingLeave}
+                        className="px-4 py-2 bg-[#F3A61E] hover:bg-[#d68f12] disabled:opacity-50 text-black font-black uppercase rounded-xl cursor-pointer shrink-0"
+                      >
+                        {submittingLeave ? "Sending..." : "Request Leave"}
+                      </button>
+                    </div>
+                  </form>
+
+                  {myLeaveRequests.length > 0 && (
+                    <div className="space-y-2 max-h-48 overflow-y-auto">
+                      {myLeaveRequests.map((lr) => (
+                        <div
+                          key={lr.id}
+                          className="p-3 rounded-xl bg-zinc-950/60 border border-zinc-800 flex flex-wrap items-center justify-between gap-2 text-xs"
+                        >
+                          <div>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-bold text-white">{lr.event_title || "General Leave"}</span>
+                              <span
+                                className={`px-2 py-0.5 rounded text-[10px] font-black ${
+                                  lr.status === "Approved"
+                                    ? "bg-emerald-500/20 text-emerald-300"
+                                    : lr.status === "Rejected"
+                                    ? "bg-red-500/20 text-red-300"
+                                    : "bg-amber-500/20 text-amber-300"
+                                }`}
+                              >
+                                {lr.status}
+                              </span>
+                            </div>
+                            <p className="text-[11px] text-zinc-400 mt-0.5">
+                              {formatEventDate(lr.start_date)}
+                              {lr.end_date !== lr.start_date ? ` → ${formatEventDate(lr.end_date)}` : ""}
+                              {" • "}
+                              {lr.reason}
+                            </p>
+                          </div>
+                          {lr.status === "Pending" && (
+                            <button
+                              type="button"
+                              onClick={() => handleCancelProfileLeave(lr.id)}
+                              className="px-2.5 py-1 rounded-lg bg-zinc-900 text-red-300 border border-zinc-800 text-[10px] font-bold cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                          )}
                         </div>
                       ))}
                     </div>

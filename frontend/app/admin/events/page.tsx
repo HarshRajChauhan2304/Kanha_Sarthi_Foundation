@@ -6,13 +6,19 @@ import { verifyServerSession } from "@/lib/session";
 import {
   AssignedEventMember,
   AttendanceStatus,
+  AttendanceVerificationStatus,
   EventAttendanceRecord,
   EventStatus,
   FoundationEvent,
+  LeaveRequestRecord,
+  LeaveRequestStatus,
+  LinkedEventBeneficiary,
   enumerateEventDates,
   formatEventDate,
+  resolveAttendanceVerification,
 } from "@/lib/events-attendance";
 import {
+  ExportableBeneficiary,
   exportAllEventsSummaryPDF,
   exportEventAttendanceReportPDF,
 } from "@/lib/report-export";
@@ -61,10 +67,13 @@ export default function AdminEventsManagementPage() {
   const [attendance, setAttendance] = useState<EventAttendanceRecord[]>([]);
   const [volunteers, setVolunteers] = useState<VolunteerOption[]>([]);
   const [directors, setDirectors] = useState<DirectorOption[]>([]);
+  const [beneficiaries, setBeneficiaries] = useState<ExportableBeneficiary[]>([]);
+  const [causes, setCauses] = useState<any[]>([]);
+  const [leaveRequests, setLeaveRequests] = useState<LeaveRequestRecord[]>([]);
 
   const [selectedEventId, setSelectedEventId] = useState<number | null>(null);
   const [selectedDate, setSelectedDate] = useState<string>("");
-  const [activePanel, setActivePanel] = useState<"attendance" | "report">("attendance");
+  const [activePanel, setActivePanel] = useState<"attendance" | "report" | "leaves">("attendance");
 
   // Create / Edit Event Modal
   const [showEventModal, setShowEventModal] = useState(false);
@@ -88,19 +97,30 @@ export default function AdminEventsManagementPage() {
   const [customMemberRole, setCustomMemberRole] = useState("Co-Founder");
   const [customMemberPhone, setCustomMemberPhone] = useState("");
 
-  // Attendance controls
+  // Attendance & verification controls
   const [markingKey, setMarkingKey] = useState<string | null>(null);
   const [bulkMarking, setBulkMarking] = useState(false);
+  const [verifyingAttKey, setVerifyingAttKey] = useState<string | null>(null);
   const [adhocName, setAdhocName] = useState("");
   const [adhocRole, setAdhocRole] = useState("Founder");
   const [adhocPhone, setAdhocPhone] = useState("");
   const [adhocStatus, setAdhocStatus] = useState<AttendanceStatus>("Present");
   const [adhocRemarks, setAdhocRemarks] = useState("");
 
-  // Event Report Editor
+  // Leave management controls
+  const [leaveScope, setLeaveScope] = useState<"event" | "all">("event");
+  const [leaveStatusFilter, setLeaveStatusFilter] = useState<"ALL" | LeaveRequestStatus>("ALL");
+  const [leaveRemarkMap, setLeaveRemarkMap] = useState<Record<number, string>>({});
+  const [reviewingLeaveId, setReviewingLeaveId] = useState<number | null>(null);
+
+  // Event Report Editor + Connected Beneficiaries & Causes
   const [reportSummary, setReportSummary] = useState("");
   const [reportHighlights, setReportHighlights] = useState("");
   const [reportBeneficiaries, setReportBeneficiaries] = useState("");
+  const [reportBeneficiaryIds, setReportBeneficiaryIds] = useState<string[]>([]);
+  const [reportCausesCovered, setReportCausesCovered] = useState<string[]>([]);
+  const [beneficiarySearch, setBeneficiarySearch] = useState("");
+  const [beneficiaryCauseFilter, setBeneficiaryCauseFilter] = useState("ALL");
   const [reportBudget, setReportBudget] = useState("");
   const [reportOutcomes, setReportOutcomes] = useState("");
   const [savingReport, setSavingReport] = useState(false);
@@ -114,23 +134,32 @@ export default function AdminEventsManagementPage() {
 
   const loadAll = async (keepSelection = true) => {
     try {
-      const [evRes, attRes, volRes, hlRes] = await Promise.all([
+      const [evRes, attRes, volRes, hlRes, benRes, causeRes, leaveRes] = await Promise.all([
         fetch("/api/events", { cache: "no-store" }),
         fetch("/api/attendance", { cache: "no-store" }),
         fetch("/api/volunteer", { cache: "no-store" }),
         fetch("/api/about-highlights", { cache: "no-store" }),
+        fetch("/api/beneficiaries", { cache: "no-store" }),
+        fetch("/api/causes", { cache: "no-store" }),
+        fetch("/api/leave", { cache: "no-store" }),
       ]);
 
       const evData = evRes.ok ? await evRes.json() : [];
       const attData = attRes.ok ? await attRes.json() : [];
       const volData = volRes.ok ? await volRes.json() : [];
       const hlData = hlRes.ok ? await hlRes.json() : {};
+      const benData = benRes.ok ? await benRes.json() : [];
+      const causeData = causeRes.ok ? await causeRes.json() : [];
+      const leaveData = leaveRes.ok ? await leaveRes.json() : [];
 
       const loadedEvents: FoundationEvent[] = Array.isArray(evData) ? evData : [];
       setEvents(loadedEvents);
       setAttendance(Array.isArray(attData) ? attData : []);
       setVolunteers(Array.isArray(volData) ? volData : []);
       setDirectors(Array.isArray(hlData?.directors) ? hlData.directors : []);
+      setBeneficiaries(Array.isArray(benData) ? benData : []);
+      setCauses(Array.isArray(causeData) ? causeData : []);
+      setLeaveRequests(Array.isArray(leaveData) ? leaveData : []);
 
       if (loadedEvents.length > 0) {
         const target =
@@ -179,6 +208,16 @@ export default function AdminEventsManagementPage() {
     setReportSummary(selectedEvent.report?.summary || "");
     setReportHighlights(selectedEvent.report?.highlights || "");
     setReportBeneficiaries(selectedEvent.report?.beneficiaries_served || "");
+    setReportBeneficiaryIds(
+      Array.isArray(selectedEvent.report?.beneficiary_ids)
+        ? selectedEvent.report!.beneficiary_ids!.map((id) => String(id))
+        : []
+    );
+    setReportCausesCovered(
+      Array.isArray(selectedEvent.report?.causes_covered)
+        ? selectedEvent.report!.causes_covered!
+        : []
+    );
     setReportBudget(selectedEvent.report?.budget_spent || "");
     setReportOutcomes(selectedEvent.report?.outcomes || "");
 
@@ -428,11 +467,168 @@ export default function AdminEventsManagementPage() {
     setAdhocRemarks("");
   };
 
+  const resolveBeneficiaryDisplay = (b: ExportableBeneficiary) => {
+    const name =
+      b.beneficiary_name || b.children?.[0]?.name || b.father_name || `Beneficiary #${b.id}`;
+    const cause =
+      b.cause_title ||
+      (Array.isArray(b.causes_donated) && b.causes_donated[0]) ||
+      b.cause_type ||
+      "General Relief";
+    const causesList = Array.from(
+      new Set(
+        [
+          b.cause_title,
+          ...(Array.isArray(b.causes_donated) ? b.causes_donated : []),
+          b.cause_type,
+        ].filter((x): x is string => Boolean(x && String(x).trim()))
+      )
+    );
+    return { name, cause, causesList };
+  };
+
+  const toggleReportBeneficiary = (b: ExportableBeneficiary) => {
+    const idStr = String(b.id);
+    setReportBeneficiaryIds((prev) => {
+      const exists = prev.includes(idStr);
+      const nextIds = exists ? prev.filter((id) => id !== idStr) : [...prev, idStr];
+      const prevAutoText = prev.length > 0 ? `${prev.length} Registered Beneficiaries` : "";
+      if (!reportBeneficiaries.trim() || reportBeneficiaries.trim() === prevAutoText) {
+        setReportBeneficiaries(
+          nextIds.length > 0 ? `${nextIds.length} Registered Beneficiaries` : ""
+        );
+      }
+      return nextIds;
+    });
+  };
+
+  const toggleReportCause = (causeTitle: string) => {
+    setReportCausesCovered((prev) =>
+      prev.includes(causeTitle) ? prev.filter((c) => c !== causeTitle) : [...prev, causeTitle]
+    );
+  };
+
+  const handleVerifyAttendance = async (
+    recordId: number,
+    status: AttendanceVerificationStatus
+  ) => {
+    setVerifyingAttKey(`rec-${recordId}`);
+    try {
+      const res = await fetch("/api/attendance", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: recordId, verification_status: status }),
+      });
+      const json = await res.json();
+      if (res.ok && json.success) {
+        notify(`Attendance verification set to ${status}!`);
+        await loadAll(true);
+      } else {
+        notify(json.error || "Failed to verify attendance.");
+      }
+    } catch {
+      notify("Error verifying attendance.");
+    } finally {
+      setVerifyingAttKey(null);
+    }
+  };
+
+  const handleBulkVerifyEventAttendance = async (forDateOnly: boolean) => {
+    if (!selectedEvent) return;
+    setVerifyingAttKey(forDateOnly ? "bulk-date" : "bulk-event");
+    try {
+      const res = await fetch("/api/attendance", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          event_id: selectedEvent.id,
+          ...(forDateOnly && selectedDate ? { date: selectedDate } : {}),
+          verification_status: "Verified",
+          only_pending: true,
+        }),
+      });
+      const json = await res.json();
+      if (res.ok && json.success) {
+        notify(
+          `Verified ${json.updatedCount || 0} pending attendance record(s)${
+            forDateOnly ? ` for ${formatEventDate(selectedDate)}` : ` across "${selectedEvent.title}"`
+          }!`
+        );
+        await loadAll(true);
+      } else {
+        notify(json.error || "Failed bulk verification.");
+      }
+    } catch {
+      notify("Error verifying attendance.");
+    } finally {
+      setVerifyingAttKey(null);
+    }
+  };
+
+  const handleReviewLeave = async (
+    leave: LeaveRequestRecord,
+    targetStatus: LeaveRequestStatus
+  ) => {
+    setReviewingLeaveId(leave.id);
+    try {
+      const res = await fetch("/api/leave", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: leave.id,
+          status: targetStatus,
+          admin_remarks: leaveRemarkMap[leave.id] ?? leave.admin_remarks ?? "",
+        }),
+      });
+      const json = await res.json();
+      if (res.ok && json.success) {
+        notify(
+          targetStatus === "Approved"
+            ? `Leave approved for ${leave.member_name} & synced with attendance!`
+            : `Leave request marked ${targetStatus}.`
+        );
+        await loadAll(true);
+      } else {
+        notify(json.error || "Failed updating leave request.");
+      }
+    } catch {
+      notify("Error updating leave request.");
+    } finally {
+      setReviewingLeaveId(null);
+    }
+  };
+
   const handleSaveEventReport = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedEvent) return;
     setSavingReport(true);
     try {
+      const linkedDetails: LinkedEventBeneficiary[] = reportBeneficiaryIds.map((idStr) => {
+        const ben = beneficiaries.find((b) => String(b.id) === idStr);
+        if (!ben) {
+          const prevDetail = (selectedEvent.report?.beneficiaries_served_details || []).find(
+            (d) => String(d.beneficiary_id) === idStr
+          );
+          return (
+            prevDetail || {
+              beneficiary_id: idStr,
+              name: `Beneficiary #${idStr}`,
+            }
+          );
+        }
+        const resolved = resolveBeneficiaryDisplay(ben);
+        return {
+          beneficiary_id: ben.id,
+          name: resolved.name,
+          cause_title: resolved.cause,
+          cause_type: ben.cause_type || "",
+          causes_donated: resolved.causesList,
+          phone: ben.phone || "",
+          address: ben.address || "",
+          verification_status: ben.verification_status || (ben.is_verified ? "Verified" : "Pending"),
+        };
+      });
+
       const res = await fetch("/api/events", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
@@ -441,7 +637,12 @@ export default function AdminEventsManagementPage() {
           report: {
             summary: reportSummary.trim(),
             highlights: reportHighlights.trim(),
-            beneficiaries_served: reportBeneficiaries.trim(),
+            beneficiaries_served:
+              reportBeneficiaries.trim() ||
+              (linkedDetails.length > 0 ? `${linkedDetails.length} Registered Beneficiaries` : ""),
+            beneficiary_ids: linkedDetails.map((d) => d.beneficiary_id),
+            beneficiaries_served_details: linkedDetails,
+            causes_covered: reportCausesCovered,
             budget_spent: reportBudget.trim(),
             outcomes: reportOutcomes.trim(),
           },
@@ -452,7 +653,7 @@ export default function AdminEventsManagementPage() {
         setEvents((prev) =>
           prev.map((ev) => (ev.id === selectedEvent.id ? json.event : ev))
         );
-        notify("Event report saved!");
+        notify("Event report & linked beneficiaries saved!");
       } else {
         notify(json.error || "Failed to save event report.");
       }
@@ -700,7 +901,13 @@ export default function AdminEventsManagementPage() {
                       </button>
                       <button
                         type="button"
-                        onClick={() => exportEventAttendanceReportPDF(selectedEvent, attendance)}
+                        onClick={() =>
+                          exportEventAttendanceReportPDF(selectedEvent, attendance, {
+                            allEvents: events,
+                            allBeneficiaries: beneficiaries,
+                            leaveRequests,
+                          })
+                        }
                         className="px-4 py-2 bg-red-650 hover:bg-red-700 text-white text-xs font-black rounded-xl shadow cursor-pointer"
                       >
                         📄 Download Event PDF Report
@@ -709,30 +916,67 @@ export default function AdminEventsManagementPage() {
                   </div>
 
                   {/* Inner Panel Tabs */}
-                  <div className="flex gap-2 border-t border-zinc-800 pt-4">
-                    <button
-                      type="button"
-                      onClick={() => setActivePanel("attendance")}
-                      className={`px-4 py-2 rounded-xl text-xs font-black cursor-pointer transition-colors ${
-                        activePanel === "attendance"
-                          ? "bg-[#1E4D2B] text-white"
-                          : "bg-zinc-950 text-zinc-400 border border-zinc-800 hover:text-white"
-                      }`}
-                    >
-                      📋 Date-Wise Attendance ({dateAttendance.length}/{rosterForSelectedDate.length})
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setActivePanel("report")}
-                      className={`px-4 py-2 rounded-xl text-xs font-black cursor-pointer transition-colors ${
-                        activePanel === "report"
-                          ? "bg-[#F3A61E] text-black"
-                          : "bg-zinc-950 text-zinc-400 border border-zinc-800 hover:text-white"
-                      }`}
-                    >
-                      📝 Event Report &amp; Impact
-                    </button>
-                  </div>
+                  {(() => {
+                    const eventPendingAtt = attendance.filter(
+                      (r) =>
+                        Number(r.event_id) === Number(selectedEvent.id) &&
+                        resolveAttendanceVerification(r) === "Pending"
+                    ).length;
+                    const eventPendingLeaves = leaveRequests.filter(
+                      (l) =>
+                        l.event_id &&
+                        Number(l.event_id) === Number(selectedEvent.id) &&
+                        l.status === "Pending"
+                    ).length;
+                    const allPendingLeaves = leaveRequests.filter((l) => l.status === "Pending").length;
+                    return (
+                      <div className="flex flex-wrap gap-2 border-t border-zinc-800 pt-4">
+                        <button
+                          type="button"
+                          onClick={() => setActivePanel("attendance")}
+                          className={`px-4 py-2 rounded-xl text-xs font-black cursor-pointer transition-colors flex items-center gap-1.5 ${
+                            activePanel === "attendance"
+                              ? "bg-[#1E4D2B] text-white"
+                              : "bg-zinc-950 text-zinc-400 border border-zinc-800 hover:text-white"
+                          }`}
+                        >
+                          <span>📋 Date-Wise Attendance ({dateAttendance.length}/{rosterForSelectedDate.length})</span>
+                          {eventPendingAtt > 0 && (
+                            <span className="px-1.5 py-0.5 rounded bg-amber-500 text-black text-[9px] font-black">
+                              {eventPendingAtt} Pending
+                            </span>
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setActivePanel("report")}
+                          className={`px-4 py-2 rounded-xl text-xs font-black cursor-pointer transition-colors ${
+                            activePanel === "report"
+                              ? "bg-[#F3A61E] text-black"
+                              : "bg-zinc-950 text-zinc-400 border border-zinc-800 hover:text-white"
+                          }`}
+                        >
+                          📝 Event Report &amp; Beneficiaries
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setActivePanel("leaves")}
+                          className={`px-4 py-2 rounded-xl text-xs font-black cursor-pointer transition-colors flex items-center gap-1.5 ${
+                            activePanel === "leaves"
+                              ? "bg-blue-600 text-white"
+                              : "bg-zinc-950 text-zinc-400 border border-zinc-800 hover:text-white"
+                          }`}
+                        >
+                          <span>📩 Leave Requests ({eventPendingLeaves > 0 ? eventPendingLeaves : allPendingLeaves})</span>
+                          {allPendingLeaves > 0 && (
+                            <span className="px-1.5 py-0.5 rounded bg-amber-400 text-black text-[9px] font-black">
+                              {allPendingLeaves} New
+                            </span>
+                          )}
+                        </button>
+                      </div>
+                    );
+                  })()}
                 </div>
 
                 {activePanel === "attendance" ? (
@@ -788,21 +1032,69 @@ export default function AdminEventsManagementPage() {
                       </div>
                     </div>
 
-                    {/* Bulk Present Action */}
-                    <div className="flex flex-wrap items-center justify-between gap-3 border-y border-zinc-800 py-3">
-                      <p className="text-xs text-zinc-300">
-                        Attendance Sheet for{" "}
-                        <span className="font-black text-white">{formatEventDate(selectedDate)}</span>
-                      </p>
-                      <button
-                        type="button"
-                        disabled={bulkMarking || (selectedEvent.assigned_members || []).length === 0}
-                        onClick={handleMarkAllPresent}
-                        className="px-4 py-2 bg-[#1E4D2B] hover:bg-[#15381E] disabled:opacity-40 text-white text-xs font-black rounded-xl cursor-pointer shadow"
-                      >
-                        {bulkMarking ? "Marking..." : "✅ Mark All Assigned Present"}
-                      </button>
-                    </div>
+                    {/* Bulk Present & Admin Verification Actions */}
+                    {(() => {
+                      const pendingOnDate = dateAttendance.filter(
+                        (r) => resolveAttendanceVerification(r) === "Pending"
+                      ).length;
+                      const pendingOnEvent = attendance.filter(
+                        (r) =>
+                          Number(r.event_id) === Number(selectedEvent.id) &&
+                          resolveAttendanceVerification(r) === "Pending"
+                      ).length;
+                      return (
+                        <div className="space-y-3 border-y border-zinc-800 py-3">
+                          <div className="flex flex-wrap items-center justify-between gap-3">
+                            <p className="text-xs text-zinc-300">
+                              Attendance Sheet for{" "}
+                              <span className="font-black text-white">{formatEventDate(selectedDate)}</span>
+                            </p>
+                            <div className="flex flex-wrap items-center gap-2">
+                              {pendingOnDate > 0 && (
+                                <button
+                                  type="button"
+                                  disabled={verifyingAttKey !== null}
+                                  onClick={() => handleBulkVerifyEventAttendance(true)}
+                                  className="px-3.5 py-2 bg-amber-500 hover:bg-amber-600 disabled:opacity-40 text-black text-xs font-black rounded-xl cursor-pointer shadow"
+                                >
+                                  {verifyingAttKey === "bulk-date"
+                                    ? "Verifying..."
+                                    : `✓ Verify ${pendingOnDate} Pending (Today)`}
+                                </button>
+                              )}
+                              {pendingOnEvent > pendingOnDate && (
+                                <button
+                                  type="button"
+                                  disabled={verifyingAttKey !== null}
+                                  onClick={() => handleBulkVerifyEventAttendance(false)}
+                                  className="px-3.5 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-40 text-white text-xs font-black rounded-xl cursor-pointer shadow"
+                                >
+                                  {verifyingAttKey === "bulk-event"
+                                    ? "Verifying..."
+                                    : `✓ Verify All ${pendingOnEvent} Pending (All Days)`}
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                disabled={bulkMarking || (selectedEvent.assigned_members || []).length === 0}
+                                onClick={handleMarkAllPresent}
+                                className="px-4 py-2 bg-[#1E4D2B] hover:bg-[#15381E] disabled:opacity-40 text-white text-xs font-black rounded-xl cursor-pointer shadow"
+                              >
+                                {bulkMarking ? "Marking..." : "✅ Mark All Assigned Present"}
+                              </button>
+                            </div>
+                          </div>
+
+                          {pendingOnEvent > 0 && (
+                            <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-300">
+                              <span>
+                                ⏳ <strong className="font-black">{pendingOnEvent}</strong> member-submitted attendance mark(s) on this event await Admin verification.
+                              </span>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
 
                     {/* Assigned Members Roster Table */}
                     {rosterForSelectedDate.length === 0 ? (
@@ -836,55 +1128,103 @@ export default function AdminEventsManagementPage() {
                                   <span className="px-2 py-0.5 rounded bg-blue-500/15 text-blue-300 border border-blue-500/30 text-[10px] font-black uppercase">
                                     {member.role}
                                   </span>
-                                  {existingRec && (
-                                    <span
-                                      className={`px-2 py-0.5 rounded text-[10px] font-black ${
-                                        existingRec.status === "Present"
-                                          ? "bg-emerald-500/20 text-emerald-300"
-                                          : existingRec.status === "Late"
-                                          ? "bg-amber-500/20 text-amber-300"
-                                          : existingRec.status === "Absent"
-                                          ? "bg-red-500/20 text-red-300"
-                                          : "bg-zinc-700 text-zinc-200"
-                                      }`}
-                                    >
-                                      {existingRec.status}
-                                      {existingRec.check_in_time ? ` (${existingRec.check_in_time})` : ""}
-                                    </span>
-                                  )}
+                                  {existingRec && (() => {
+                                    const vStatus = resolveAttendanceVerification(existingRec);
+                                    return (
+                                      <>
+                                        <span
+                                          className={`px-2 py-0.5 rounded text-[10px] font-black ${
+                                            existingRec.status === "Present"
+                                              ? "bg-emerald-500/20 text-emerald-300"
+                                              : existingRec.status === "Late"
+                                              ? "bg-amber-500/20 text-amber-300"
+                                              : existingRec.status === "Absent"
+                                              ? "bg-red-500/20 text-red-300"
+                                              : "bg-zinc-700 text-zinc-200"
+                                          }`}
+                                        >
+                                          {existingRec.status}
+                                          {existingRec.check_in_time ? ` (${existingRec.check_in_time})` : ""}
+                                        </span>
+                                        <span
+                                          className={`px-2 py-0.5 rounded text-[10px] font-black border ${
+                                            vStatus === "Verified"
+                                              ? "bg-emerald-500/15 text-[#52c47c] border-emerald-500/30"
+                                              : vStatus === "Rejected"
+                                              ? "bg-red-500/15 text-red-300 border-red-500/30"
+                                              : "bg-amber-500/15 text-amber-300 border-amber-500/30"
+                                          }`}
+                                        >
+                                          {vStatus === "Verified"
+                                            ? "✓ Admin Verified"
+                                            : vStatus === "Rejected"
+                                            ? "✕ Verification Rejected"
+                                            : "⏳ Pending Verification"}
+                                        </span>
+                                      </>
+                                    );
+                                  })()}
                                 </div>
                                 <p className="text-[11px] text-zinc-400 mt-0.5">
                                   {member.phone || "No phone"}
                                   {member.email ? ` • ${member.email}` : ""}
                                   {existingRec?.remarks ? ` • Note: ${existingRec.remarks}` : ""}
+                                  {existingRec?.marked_by_email ? ` • Marked by: ${existingRec.marked_by_email}` : ""}
                                 </p>
                               </div>
 
-                              <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                                {ATTENDANCE_STATUSES.map((st) => {
-                                  const active = existingRec?.status === st;
-                                  return (
-                                    <button
-                                      key={st}
-                                      type="button"
-                                      disabled={isBusy}
-                                      onClick={() => handleMarkSingleMember(member, st)}
-                                      className={`px-2.5 py-1.5 rounded-lg text-[10px] font-black cursor-pointer transition-all border ${
-                                        active
-                                          ? st === "Present"
-                                            ? "bg-emerald-600 text-white border-emerald-500"
-                                            : st === "Late"
-                                            ? "bg-amber-500 text-black border-amber-400"
-                                            : st === "Absent"
-                                            ? "bg-red-600 text-white border-red-500"
-                                            : "bg-zinc-600 text-white border-zinc-500"
-                                          : "bg-zinc-900 text-zinc-400 border-zinc-800 hover:text-white"
-                                      }`}
-                                    >
-                                      {st}
-                                    </button>
-                                  );
-                                })}
+                              <div className="flex flex-col items-start sm:items-end gap-1.5 shrink-0">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  {ATTENDANCE_STATUSES.map((st) => {
+                                    const active = existingRec?.status === st;
+                                    return (
+                                      <button
+                                        key={st}
+                                        type="button"
+                                        disabled={isBusy}
+                                        onClick={() => handleMarkSingleMember(member, st)}
+                                        className={`px-2.5 py-1.5 rounded-lg text-[10px] font-black cursor-pointer transition-all border ${
+                                          active
+                                            ? st === "Present"
+                                              ? "bg-emerald-600 text-white border-emerald-500"
+                                              : st === "Late"
+                                              ? "bg-amber-500 text-black border-amber-400"
+                                              : st === "Absent"
+                                              ? "bg-red-600 text-white border-red-500"
+                                              : "bg-zinc-600 text-white border-zinc-500"
+                                            : "bg-zinc-900 text-zinc-400 border-zinc-800 hover:text-white"
+                                        }`}
+                                      >
+                                        {st}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+
+                                {existingRec && (
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    {resolveAttendanceVerification(existingRec) !== "Verified" && (
+                                      <button
+                                        type="button"
+                                        disabled={verifyingAttKey === `rec-${existingRec.id}`}
+                                        onClick={() => handleVerifyAttendance(existingRec.id, "Verified")}
+                                        className="px-2.5 py-1 rounded-lg bg-[#1E4D2B] hover:bg-[#15381E] text-white text-[10px] font-black cursor-pointer border border-[#52c47c]/40"
+                                      >
+                                        {verifyingAttKey === `rec-${existingRec.id}` ? "..." : "✓ Verify Attendance"}
+                                      </button>
+                                    )}
+                                    {resolveAttendanceVerification(existingRec) !== "Rejected" && (
+                                      <button
+                                        type="button"
+                                        disabled={verifyingAttKey === `rec-${existingRec.id}`}
+                                        onClick={() => handleVerifyAttendance(existingRec.id, "Rejected")}
+                                        className="px-2 py-1 rounded-lg bg-red-950/60 hover:bg-red-900/60 text-red-300 border border-red-800/50 text-[10px] font-bold cursor-pointer"
+                                      >
+                                        ✕ Reject
+                                      </button>
+                                    )}
+                                  </div>
+                                )}
                               </div>
                             </div>
                           );
@@ -952,35 +1292,228 @@ export default function AdminEventsManagementPage() {
                       />
                     </form>
                   </div>
-                ) : (
-                  /* Event Report Builder */
+                ) : activePanel === "report" ? (
+                  /* Event Report Builder + Connected Beneficiaries Registry */
                   <form
                     onSubmit={handleSaveEventReport}
-                    className="bg-zinc-900/60 border border-zinc-800 rounded-3xl p-5 sm:p-6 space-y-4 text-xs"
+                    className="bg-zinc-900/60 border border-zinc-800 rounded-3xl p-5 sm:p-6 space-y-5 text-xs"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800 pb-3">
                       <h3 className="text-sm font-black uppercase tracking-wider text-[#F3A61E]">
-                        Event Report &amp; Impact Details
+                        Event Report, Beneficiaries Served &amp; Causes
                       </h3>
                       <button
                         type="button"
-                        onClick={() => exportEventAttendanceReportPDF(selectedEvent, attendance)}
+                        onClick={() =>
+                          exportEventAttendanceReportPDF(selectedEvent, attendance, {
+                            allEvents: events,
+                            allBeneficiaries: beneficiaries,
+                            leaveRequests,
+                          })
+                        }
                         className="px-4 py-2 bg-red-650 hover:bg-red-700 text-white text-xs font-black rounded-xl cursor-pointer"
                       >
                         📄 Download Complete Event PDF
                       </button>
                     </div>
 
+                    {/* Causes Covered Selector */}
+                    <div className="p-4 rounded-2xl bg-zinc-950/70 border border-zinc-800 space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <label className="text-[11px] font-black uppercase tracking-wider text-[#52c47c]">
+                          Causes Covered in This Event ({reportCausesCovered.length} Selected)
+                        </label>
+                        <span className="text-[10px] text-zinc-400">
+                          Maps Event Report to NGO Causes
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {Array.from(
+                          new Set([
+                            ...causes.map((c) => c.title).filter(Boolean),
+                            ...EVENT_CATEGORIES,
+                          ])
+                        ).map((causeTitle) => {
+                          const active = reportCausesCovered.includes(causeTitle);
+                          return (
+                            <button
+                              key={causeTitle}
+                              type="button"
+                              onClick={() => toggleReportCause(causeTitle)}
+                              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border cursor-pointer transition-all ${
+                                active
+                                  ? "bg-[#1E4D2B] text-white border-[#52c47c]"
+                                  : "bg-zinc-900 text-zinc-300 border-zinc-800 hover:border-zinc-700"
+                              }`}
+                            >
+                              {active ? "✓ " : "+ "}
+                              {causeTitle}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {/* Beneficiaries Connected Picker */}
+                    <div className="p-4 rounded-2xl bg-zinc-950 border border-zinc-800 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <span className="text-[11px] font-black uppercase tracking-wider text-[#F3A61E] block">
+                            Connect Beneficiaries Served ({reportBeneficiaryIds.length} Selected for This Event)
+                          </span>
+                          <span className="text-[10px] text-zinc-400">
+                            Select registered beneficiaries who received benefits in this event. One beneficiary can be added to multiple events &amp; causes.
+                          </span>
+                        </div>
+                        <a
+                          href="/admin/beneficiaries"
+                          className="text-[11px] font-bold text-[#52c47c] hover:underline"
+                        >
+                          Open Beneficiaries Registry ↗
+                        </a>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <input
+                          type="text"
+                          value={beneficiarySearch}
+                          onChange={(e) => setBeneficiarySearch(e.target.value)}
+                          placeholder="Search beneficiary by name, phone, address, or cause..."
+                          className="px-3 py-2 bg-zinc-900 border border-zinc-800 rounded-xl text-xs text-white focus:outline-none focus:ring-1 focus:ring-[#52c47c]"
+                        />
+                        <select
+                          value={beneficiaryCauseFilter}
+                          onChange={(e) => setBeneficiaryCauseFilter(e.target.value)}
+                          className="px-3 py-2 bg-zinc-900 border border-zinc-800 rounded-xl text-xs text-white focus:outline-none"
+                        >
+                          <option value="ALL">All Beneficiary Causes</option>
+                          {Array.from(
+                            new Set(
+                              beneficiaries.flatMap((b) => resolveBeneficiaryDisplay(b).causesList)
+                            )
+                          ).map((c) => (
+                            <option key={c} value={c}>
+                              {c}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      {beneficiaries.length === 0 ? (
+                        <p className="text-xs text-zinc-500 italic py-3 text-center">
+                          No beneficiaries registered yet in Beneficiaries Registry.
+                        </p>
+                      ) : (
+                        <div className="max-h-64 overflow-y-auto space-y-2 pr-1">
+                          {beneficiaries
+                            .filter((b) => {
+                              const resolved = resolveBeneficiaryDisplay(b);
+                              const q = beneficiarySearch.trim().toLowerCase();
+                              const matchesQuery =
+                                !q ||
+                                resolved.name.toLowerCase().includes(q) ||
+                                (b.phone || "").toLowerCase().includes(q) ||
+                                (b.address || "").toLowerCase().includes(q) ||
+                                resolved.causesList.join(" ").toLowerCase().includes(q);
+                              const matchesCause =
+                                beneficiaryCauseFilter === "ALL" ||
+                                resolved.causesList.includes(beneficiaryCauseFilter);
+                              return matchesQuery && matchesCause;
+                            })
+                            .map((b) => {
+                              const idStr = String(b.id);
+                              const selected = reportBeneficiaryIds.includes(idStr);
+                              const resolved = resolveBeneficiaryDisplay(b);
+                              const otherEvents = events.filter(
+                                (ev) =>
+                                  ev.id !== selectedEvent.id &&
+                                  Array.isArray(ev.report?.beneficiary_ids) &&
+                                  ev.report!.beneficiary_ids!.some((bid) => String(bid) === idStr)
+                              );
+                              const isVer =
+                                String(b.verification_status || "").toLowerCase() === "verified" ||
+                                b.is_verified === true;
+                              return (
+                                <button
+                                  key={idStr}
+                                  type="button"
+                                  onClick={() => toggleReportBeneficiary(b)}
+                                  className={`w-full text-left p-3 rounded-xl border transition-all cursor-pointer flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${
+                                    selected
+                                      ? "bg-emerald-950/50 border-[#52c47c] shadow"
+                                      : "bg-zinc-900/60 border-zinc-800 hover:border-zinc-700"
+                                  }`}
+                                >
+                                  <div className="space-y-1">
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                      <span className="font-black text-white text-xs">
+                                        {selected ? "✓ " : "+ "}
+                                        {resolved.name}
+                                      </span>
+                                      <span
+                                        className={`px-1.5 py-0.5 rounded text-[9px] font-black ${
+                                          isVer
+                                            ? "bg-emerald-500/20 text-[#52c47c]"
+                                            : "bg-amber-500/20 text-amber-300"
+                                        }`}
+                                      >
+                                        {b.verification_status || (isVer ? "Verified" : "Pending")}
+                                      </span>
+                                      {resolved.causesList.map((c, idx) => (
+                                        <span
+                                          key={idx}
+                                          className="px-1.5 py-0.5 rounded bg-blue-500/15 text-blue-300 border border-blue-500/25 text-[9px] font-bold"
+                                        >
+                                          {c}
+                                        </span>
+                                      ))}
+                                    </div>
+                                    <p className="text-[10px] text-zinc-400">
+                                      {b.phone ? `📞 ${b.phone}` : "No phone"}
+                                      {b.address ? ` • 📍 ${b.address}` : ""}
+                                    </p>
+                                    {otherEvents.length > 0 && (
+                                      <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                                        <span className="text-[9px] font-bold text-[#F3A61E]">
+                                          Already Benefited In:
+                                        </span>
+                                        {otherEvents.map((oe) => (
+                                          <span
+                                            key={oe.id}
+                                            className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/25 text-[9px] font-bold"
+                                          >
+                                            {oe.title}
+                                          </span>
+                                        ))}
+                                      </div>
+                                    )}
+                                  </div>
+                                  <span
+                                    className={`px-2.5 py-1 rounded-lg text-[10px] font-black shrink-0 ${
+                                      selected
+                                        ? "bg-[#1E4D2B] text-white"
+                                        : "bg-zinc-950 text-zinc-400 border border-zinc-800"
+                                    }`}
+                                  >
+                                    {selected ? "Linked ✓" : "Select"}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                        </div>
+                      )}
+                    </div>
+
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                       <div>
                         <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-wider mb-1">
-                          Beneficiaries Served
+                          Beneficiaries Served Summary / Count
                         </label>
                         <input
                           type="text"
                           value={reportBeneficiaries}
                           onChange={(e) => setReportBeneficiaries(e.target.value)}
-                          placeholder="e.g. 250 Children & Families"
+                          placeholder="e.g. 250 Children & Families (or auto from selected)"
                           className="w-full px-3.5 py-2.5 bg-zinc-950 border border-zinc-800 rounded-xl text-white focus:outline-none focus:ring-1 focus:ring-[#52c47c]"
                         />
                       </div>
@@ -1043,10 +1576,182 @@ export default function AdminEventsManagementPage() {
                         disabled={savingReport}
                         className="px-6 py-2.5 bg-[#1E4D2B] hover:bg-[#15381E] disabled:opacity-50 text-white text-xs font-black rounded-xl cursor-pointer shadow"
                       >
-                        {savingReport ? "Saving Report..." : "💾 Save Event Report"}
+                        {savingReport ? "Saving Report..." : "💾 Save Event Report & Beneficiaries"}
                       </button>
                     </div>
                   </form>
+                ) : (
+                  /* Admin Leave Requests Review Panel */
+                  <div className="bg-zinc-900/60 border border-zinc-800 rounded-3xl p-5 sm:p-6 space-y-4 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-800 pb-3">
+                      <div>
+                        <h3 className="text-sm font-black uppercase tracking-wider text-blue-300">
+                          Member Leave Requests &amp; Approvals
+                        </h3>
+                        <p className="text-[11px] text-zinc-400 mt-0.5">
+                          Approving a leave request for an event automatically marks the member as Excused (Verified) on those event dates.
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setLeaveScope("event")}
+                          className={`px-3 py-1.5 rounded-lg text-[10px] font-black cursor-pointer border ${
+                            leaveScope === "event"
+                              ? "bg-[#1E4D2B] text-white border-[#52c47c]"
+                              : "bg-zinc-950 text-zinc-400 border-zinc-800"
+                          }`}
+                        >
+                          This Event Only
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setLeaveScope("all")}
+                          className={`px-3 py-1.5 rounded-lg text-[10px] font-black cursor-pointer border ${
+                            leaveScope === "all"
+                              ? "bg-[#1E4D2B] text-white border-[#52c47c]"
+                              : "bg-zinc-950 text-zinc-400 border-zinc-800"
+                          }`}
+                        >
+                          All Events / General ({leaveRequests.length})
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap gap-1.5">
+                      {(["ALL", "Pending", "Approved", "Rejected"] as const).map((st) => (
+                        <button
+                          key={st}
+                          type="button"
+                          onClick={() => setLeaveStatusFilter(st)}
+                          className={`px-3 py-1 rounded-lg text-[10px] font-black cursor-pointer border ${
+                            leaveStatusFilter === st
+                              ? "bg-[#F3A61E] text-black border-[#F3A61E]"
+                              : "bg-zinc-950 text-zinc-400 border-zinc-800"
+                          }`}
+                        >
+                          {st}
+                        </button>
+                      ))}
+                    </div>
+
+                    {(() => {
+                      const visibleLeaves = leaveRequests.filter((l) => {
+                        const matchScope =
+                          leaveScope === "all" ||
+                          (l.event_id && Number(l.event_id) === Number(selectedEvent.id));
+                        const matchStatus =
+                          leaveStatusFilter === "ALL" || l.status === leaveStatusFilter;
+                        return matchScope && matchStatus;
+                      });
+
+                      if (visibleLeaves.length === 0) {
+                        return (
+                          <div className="p-8 rounded-2xl bg-zinc-950/60 border border-zinc-800 text-center text-zinc-400 italic">
+                            No leave requests match this filter.
+                          </div>
+                        );
+                      }
+
+                      return (
+                        <div className="space-y-3">
+                          {visibleLeaves.map((leave) => {
+                            const isBusy = reviewingLeaveId === leave.id;
+                            return (
+                              <div
+                                key={leave.id}
+                                className="p-4 rounded-2xl bg-zinc-950 border border-zinc-800 space-y-3"
+                              >
+                                <div className="flex flex-wrap items-start justify-between gap-2">
+                                  <div>
+                                    <div className="flex flex-wrap items-center gap-2">
+                                      <span className="text-sm font-black text-white">
+                                        {leave.member_name}
+                                      </span>
+                                      <span className="px-2 py-0.5 rounded bg-blue-500/15 text-blue-300 border border-blue-500/30 text-[10px] font-black uppercase">
+                                        {leave.member_role}
+                                      </span>
+                                      <span className="px-2 py-0.5 rounded bg-zinc-800 text-zinc-300 text-[10px] font-bold">
+                                        {leave.leave_type || "Leave"}
+                                      </span>
+                                      <span
+                                        className={`px-2 py-0.5 rounded text-[10px] font-black ${
+                                          leave.status === "Approved"
+                                            ? "bg-emerald-500/20 text-emerald-300"
+                                            : leave.status === "Rejected"
+                                            ? "bg-red-500/20 text-red-300"
+                                            : "bg-amber-500/20 text-amber-300"
+                                        }`}
+                                      >
+                                        {leave.status === "Approved"
+                                          ? "✓ Approved"
+                                          : leave.status === "Rejected"
+                                          ? "✕ Rejected"
+                                          : "⏳ Pending Review"}
+                                      </span>
+                                    </div>
+                                    <p className="text-[11px] text-[#F3A61E] font-bold mt-1">
+                                      📅 {formatEventDate(leave.start_date)}
+                                      {leave.end_date !== leave.start_date
+                                        ? ` → ${formatEventDate(leave.end_date)}`
+                                        : ""}
+                                      {leave.event_title ? ` • Event: ${leave.event_title}` : ""}
+                                    </p>
+                                    <p className="text-xs text-zinc-300 mt-1">
+                                      Reason: <span className="text-white">{leave.reason}</span>
+                                    </p>
+                                    {leave.member_email && (
+                                      <p className="text-[10px] text-zinc-500 mt-0.5">
+                                        {leave.member_email}
+                                        {leave.member_phone ? ` • ${leave.member_phone}` : ""}
+                                      </p>
+                                    )}
+                                  </div>
+                                </div>
+
+                                <div className="flex flex-col sm:flex-row gap-2 pt-2 border-t border-zinc-800/80">
+                                  <input
+                                    type="text"
+                                    value={leaveRemarkMap[leave.id] ?? leave.admin_remarks ?? ""}
+                                    onChange={(e) =>
+                                      setLeaveRemarkMap((prev) => ({
+                                        ...prev,
+                                        [leave.id]: e.target.value,
+                                      }))
+                                    }
+                                    placeholder="Optional Admin remarks..."
+                                    className="flex-1 px-3 py-1.5 bg-zinc-900 border border-zinc-800 rounded-xl text-xs text-white focus:outline-none"
+                                  />
+                                  <div className="flex flex-wrap gap-1.5 shrink-0">
+                                    {leave.status !== "Approved" && (
+                                      <button
+                                        type="button"
+                                        disabled={isBusy}
+                                        onClick={() => handleReviewLeave(leave, "Approved")}
+                                        className="px-3.5 py-1.5 bg-[#1E4D2B] hover:bg-[#15381E] text-white text-[10px] font-black rounded-xl cursor-pointer"
+                                      >
+                                        {isBusy ? "..." : "✓ Approve Leave"}
+                                      </button>
+                                    )}
+                                    {leave.status !== "Rejected" && (
+                                      <button
+                                        type="button"
+                                        disabled={isBusy}
+                                        onClick={() => handleReviewLeave(leave, "Rejected")}
+                                        className="px-3 py-1.5 bg-red-950/60 hover:bg-red-900/60 text-red-300 border border-red-800/40 text-[10px] font-bold rounded-xl cursor-pointer"
+                                      >
+                                        ✕ Reject
+                                      </button>
+                                    )}
+                                  </div>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      );
+                    })()}
+                  </div>
                 )}
               </div>
             )}

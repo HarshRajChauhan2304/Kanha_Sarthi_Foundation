@@ -233,6 +233,7 @@ export default function AdminBeneficiariesPage() {
   // Data lists
   const [beneficiaries, setBeneficiaries] = useState<Beneficiary[]>([]);
   const [causes, setCauses] = useState<any[]>(fallbackCauses);
+  const [linkedEvents, setLinkedEvents] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState("");
   const [activeTabFilter, setActiveTabFilter] = useState<string>("ALL");
@@ -311,6 +312,14 @@ export default function AdminBeneficiariesPage() {
         const dataC = await resC.json();
         if (Array.isArray(dataC) && dataC.length > 0) {
           setCauses(dataC);
+        }
+      }
+
+      const resEv = await fetch("/api/events", { cache: "no-store" });
+      if (resEv.ok) {
+        const dataEv = await resEv.json();
+        if (Array.isArray(dataEv)) {
+          setLinkedEvents(dataEv);
         }
       }
     } catch (err) {
@@ -1089,6 +1098,26 @@ export default function AdminBeneficiariesPage() {
                             {b.age && (
                               <p className="text-[11px] text-gray-500 dark:text-zinc-500">Age: <span className="font-semibold text-gray-700 dark:text-zinc-300">{b.age}</span></p>
                             )}
+                            {(() => {
+                              const evMatches = linkedEvents.filter((ev) =>
+                                Array.isArray(ev?.report?.beneficiary_ids) &&
+                                ev.report.beneficiary_ids.some((bid: any) => String(bid) === String(b.id))
+                              );
+                              if (evMatches.length === 0) return null;
+                              return (
+                                <div className="flex flex-wrap gap-1 mt-1.5">
+                                  {evMatches.map((ev) => (
+                                    <span
+                                      key={ev.id}
+                                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-500/15 text-[#1E4D2B] dark:text-[#52c47c] border border-emerald-500/30 text-[9px] font-black"
+                                      title={`${ev.title} (${ev.start_date})`}
+                                    >
+                                      📅 {ev.title}
+                                    </span>
+                                  ))}
+                                </div>
+                              );
+                            })()}
                           </div>
                         </td>
                         <td className="px-6 py-4">
@@ -1579,6 +1608,43 @@ export default function AdminBeneficiariesPage() {
                           </div>
                         </div>
                       )}
+
+                      {/* Events Benefited In */}
+                      {(() => {
+                        const evMatches = linkedEvents.filter((ev) =>
+                          Array.isArray(ev?.report?.beneficiary_ids) &&
+                          ev.report.beneficiary_ids.some((bid: any) => String(bid) === String(viewing.id))
+                        );
+                        if (evMatches.length === 0) return null;
+                        return (
+                          <div>
+                            <h4 className="text-[10px] font-black text-[#1E4D2B] dark:text-[#52c47c] uppercase tracking-widest mb-2">
+                              Events Benefited In ({evMatches.length})
+                            </h4>
+                            <div className="space-y-1.5">
+                              {evMatches.map((ev) => (
+                                <div
+                                  key={ev.id}
+                                  className="px-3 py-2 rounded-xl bg-emerald-500/10 border border-emerald-500/25 flex flex-wrap items-center justify-between gap-2 text-xs"
+                                >
+                                  <div>
+                                    <span className="font-black text-gray-900 dark:text-white">📅 {ev.title}</span>
+                                    <span className="text-[10px] text-gray-500 dark:text-zinc-400 ml-2">
+                                      ({ev.category || "Event"} • {ev.start_date}
+                                      {ev.end_date && ev.end_date !== ev.start_date ? ` → ${ev.end_date}` : ""})
+                                    </span>
+                                  </div>
+                                  {Array.isArray(ev?.report?.causes_covered) && ev.report.causes_covered.length > 0 && (
+                                    <span className="text-[10px] font-bold text-[#1E4D2B] dark:text-[#52c47c]">
+                                      Causes: {ev.report.causes_covered.join(", ")}
+                                    </span>
+                                  )}
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        );
+                      })()}
 
                       {!isVolunteer && (
                         <div className="pt-4 border-t border-gray-200 dark:border-zinc-850 flex flex-wrap justify-end gap-2">
