@@ -439,7 +439,13 @@ export default function MemberAttendancePage() {
                         min={selectedEvent.start_date}
                         max={selectedEvent.end_date || selectedEvent.start_date}
                         onChange={(e) => setSelectedDate(e.target.value)}
-                        className="px-3 py-1.5 bg-zinc-950 border border-zinc-800 rounded-xl text-xs text-white focus:outline-none"
+                        onClick={(e) => {
+                          try {
+                            (e.currentTarget as HTMLInputElement & { showPicker?: () => void }).showPicker?.();
+                          } catch {}
+                        }}
+                        style={{ colorScheme: "dark" }}
+                        className="px-3 py-1.5 bg-zinc-950 border border-zinc-800 rounded-xl text-xs text-white cursor-pointer [color-scheme:dark] focus:outline-none focus:ring-1 focus:ring-[#52c47c]"
                       />
                     </div>
                     <div className="flex overflow-x-auto gap-2 pb-1 scrollbar-none">

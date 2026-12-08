@@ -749,7 +749,13 @@ export default function AdminEventsManagementPage() {
                           min={selectedEvent.start_date}
                           max={selectedEvent.end_date || selectedEvent.start_date}
                           onChange={(e) => setSelectedDate(e.target.value)}
-                          className="px-3 py-1.5 bg-zinc-950 border border-zinc-800 rounded-xl text-xs text-white focus:outline-none focus:ring-1 focus:ring-[#52c47c]"
+                          onClick={(e) => {
+                            try {
+                              (e.currentTarget as HTMLInputElement & { showPicker?: () => void }).showPicker?.();
+                            } catch {}
+                          }}
+                          style={{ colorScheme: "dark" }}
+                          className="px-3 py-1.5 bg-zinc-950 border border-zinc-800 rounded-xl text-xs text-white cursor-pointer [color-scheme:dark] focus:outline-none focus:ring-1 focus:ring-[#52c47c]"
                         />
                       </div>
 
@@ -1107,9 +1113,17 @@ export default function AdminEventsManagementPage() {
                     onChange={(e) => {
                       const val = e.target.value;
                       setFormStartDate(val);
-                      if (!formEndDate || formEndDate < val) setFormEndDate(val);
+                      if (/^\d{4}-\d{2}-\d{2}$/.test(val) && (!formEndDate || formEndDate < val)) {
+                        setFormEndDate(val);
+                      }
                     }}
-                    className="w-full px-3.5 py-2.5 bg-zinc-950 border border-zinc-800 rounded-xl text-white focus:outline-none"
+                    onClick={(e) => {
+                      try {
+                        (e.currentTarget as HTMLInputElement & { showPicker?: () => void }).showPicker?.();
+                      } catch {}
+                    }}
+                    style={{ colorScheme: "dark" }}
+                    className="w-full px-3.5 py-2.5 bg-zinc-950 border border-zinc-800 rounded-xl text-white cursor-pointer [color-scheme:dark] focus:outline-none focus:ring-1 focus:ring-[#52c47c]"
                   />
                 </div>
                 <div>
@@ -1119,11 +1133,23 @@ export default function AdminEventsManagementPage() {
                   <input
                     type="date"
                     required
-                    min={formStartDate}
                     value={formEndDate}
                     onChange={(e) => setFormEndDate(e.target.value)}
-                    className="w-full px-3.5 py-2.5 bg-zinc-950 border border-zinc-800 rounded-xl text-white focus:outline-none"
+                    onClick={(e) => {
+                      try {
+                        (e.currentTarget as HTMLInputElement & { showPicker?: () => void }).showPicker?.();
+                      } catch {}
+                    }}
+                    style={{ colorScheme: "dark" }}
+                    className="w-full px-3.5 py-2.5 bg-zinc-950 border border-zinc-800 rounded-xl text-white cursor-pointer [color-scheme:dark] focus:outline-none focus:ring-1 focus:ring-[#52c47c]"
                   />
+                  {formStartDate && formEndDate && (
+                    <p className="text-[10px] text-[#52c47c] font-semibold mt-1">
+                      {enumerateEventDates(formStartDate, formEndDate).length > 0
+                        ? `${enumerateEventDates(formStartDate, formEndDate).length} Day(s) Event`
+                        : "End Date must be on or after Start Date"}
+                    </p>
+                  )}
                 </div>
                 <div>
                   <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-wider mb-1">
