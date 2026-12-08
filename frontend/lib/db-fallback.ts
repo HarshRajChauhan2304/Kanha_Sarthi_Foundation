@@ -265,6 +265,26 @@ export async function resilientPost({
       }
     }
 
+    if (error && table === 'volunteer_applications') {
+      const safeVolInsert: any = {
+        name: supabaseData.name || '',
+        email: supabaseData.email || '',
+        phone: supabaseData.phone || '',
+        city: supabaseData.city || '',
+        motivation: supabaseData.motivation || '',
+        skills: supabaseData.skills || [],
+        status: supabaseData.status || 'Pending',
+        password: supabaseData.password || '',
+      };
+      const retryVol = await supabaseAdmin
+        .from(table)
+        .insert([safeVolInsert])
+        .select()
+        .single();
+      data = retryVol.data;
+      error = retryVol.error;
+    }
+
     if (error && error.message?.includes('dob')) {
       const retryData = { ...supabaseData };
       delete retryData.dob;
@@ -402,6 +422,35 @@ export async function resilientPut({
       }
     }
 
+    if (error && table === 'volunteer_applications') {
+      const safeVolUpdate: any = {
+        ...(supabaseData.name !== undefined ? { name: supabaseData.name } : {}),
+        ...(supabaseData.email !== undefined ? { email: supabaseData.email } : {}),
+        ...(supabaseData.phone !== undefined ? { phone: supabaseData.phone } : {}),
+        ...(supabaseData.city !== undefined ? { city: supabaseData.city } : {}),
+        ...(supabaseData.motivation !== undefined ? { motivation: supabaseData.motivation } : {}),
+        ...(supabaseData.skills !== undefined ? { skills: supabaseData.skills } : {}),
+        ...(supabaseData.status !== undefined ? { status: supabaseData.status } : {}),
+        ...(supabaseData.password !== undefined ? { password: supabaseData.password } : {}),
+      };
+      let retryVol = await supabaseAdmin
+        .from(table)
+        .update(safeVolUpdate)
+        .eq(idField, idOrKey)
+        .select()
+        .single();
+      if ((retryVol.error || !retryVol.data) && supabaseData.email) {
+        retryVol = await supabaseAdmin
+          .from(table)
+          .update(safeVolUpdate)
+          .eq('email', String(supabaseData.email).trim().toLowerCase())
+          .select()
+          .single();
+      }
+      data = retryVol.data;
+      error = retryVol.error;
+    }
+
     if (error && error.message?.includes('dob')) {
       const retryData = { ...supabaseData };
       delete retryData.dob;
@@ -437,26 +486,34 @@ export async function resilientPut({
     let currentData: any = await getResilientData(fallbackFile, []);
 
     const updatedItem = { ...bodyData, [idField]: idOrKey };
+    let returnedItem = dbResult ? { ...dbResult, ...updatedItem } : updatedItem;
 
     if (Array.isArray(currentData)) {
       const idx = currentData.findIndex((item: any) => String(item[idField]) === String(idOrKey));
       if (idx !== -1) {
         currentData[idx] = { ...currentData[idx], ...bodyData };
+        returnedItem = currentData[idx];
       } else {
-        currentData.push(updatedItem);
+        currentData.push(returnedItem);
       }
     } else if (currentData && typeof currentData === 'object') {
       if (table === 'directors' && Array.isArray((currentData as any).directors)) {
         const idx = (currentData as any).directors.findIndex((item: any) => String(item[idField]) === String(idOrKey));
-        if (idx !== -1) (currentData as any).directors[idx] = { ...(currentData as any).directors[idx], ...bodyData };
+        if (idx !== -1) {
+          (currentData as any).directors[idx] = { ...(currentData as any).directors[idx], ...bodyData };
+          returnedItem = (currentData as any).directors[idx];
+        }
       } else if (table === 'volunteers' && Array.isArray((currentData as any).volunteers)) {
         const idx = (currentData as any).volunteers.findIndex((item: any) => String(item[idField]) === String(idOrKey));
-        if (idx !== -1) (currentData as any).volunteers[idx] = { ...(currentData as any).volunteers[idx], ...bodyData };
+        if (idx !== -1) {
+          (currentData as any).volunteers[idx] = { ...(currentData as any).volunteers[idx], ...bodyData };
+          returnedItem = (currentData as any).volunteers[idx];
+        }
       }
     }
 
     await saveResilientFallback(fallbackFile, currentData);
-    return { success: true, item: updatedItem };
+    return { success: true, item: returnedItem };
   } catch (err: any) {
     console.error(`Fallback update failed for ${fallbackFile}:`, err);
     return { success: true, item: dbResult || { ...bodyData, [idField]: idOrKey } };

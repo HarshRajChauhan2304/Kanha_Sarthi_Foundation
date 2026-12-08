@@ -329,8 +329,13 @@ export async function PUT(request: Request) {
           phone: phone || previousRecord.id_card.phone,
         };
       }
-    } else if (canManageIdCards && id_card !== undefined) {
-      updateBodyData.id_card = id_card;
+    } else {
+      if (previousRecord?.status) {
+        updateBodyData.status = previousRecord.status;
+      }
+      if (canManageIdCards && id_card !== undefined) {
+        updateBodyData.id_card = id_card;
+      }
     }
 
     const result = await resilientPut({
@@ -375,9 +380,14 @@ export async function PUT(request: Request) {
       }
 
       const pwdChanged = Boolean(password && password.trim());
-      if (pwdChanged || result.item.status !== 'Approved') {
+      const effectiveStatus = result.item.status || previousRecord?.status || 'Approved';
+      const statusDeactivated = !isVolunteer && effectiveStatus !== 'Approved';
+      if (pwdChanged || statusDeactivated) {
         const revokedAt = await revokeSessionsForEmail(email);
-        if (isVolunteer && pwdChanged && result.item.status === 'Approved') {
+        if (previousRecord?.email && previousRecord.email.toLowerCase() !== email.toLowerCase()) {
+          await revokeSessionsForEmail(previousRecord.email);
+        }
+        if (isVolunteer && pwdChanged && effectiveStatus === 'Approved') {
           const freshVolToken = generateAuthToken({
             id: result.item.id || id,
             email: result.item.email || email,

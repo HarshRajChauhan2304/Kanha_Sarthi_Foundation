@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { supabase, supabaseAdmin } from '@/lib/supabase';
 import fs from 'fs';
 import path from 'path';
-import { getFallbackPath } from '@/lib/db-fallback';
+import { getFallbackPath, getResilientData, saveResilientFallback } from '@/lib/db-fallback';
 import { verifyPassword, hashPassword, isPasswordHashed } from '@/lib/security';
 import { isAuthLocked, recordFailedAuth, clearFailedAuth, getClientIp } from '@/lib/rate-limiter';
 import { generateAdminToken } from '@/lib/admin-auth';
@@ -11,16 +11,12 @@ import { generateAuthToken, attachAuthCookies } from '@/lib/rbac';
 import { logAuditEvent } from '@/lib/audit-logger';
 import { evaluateAdminMfaStep, completeAdminMfaChallenge } from '@/lib/mfa';
 
-// Helper to read local JSON files
-const readLocalJSON = (filename: string): any[] => {
+const readLocalJSON = async (filename: string): Promise<any[]> => {
   try {
-    const filePath = getFallbackPath(filename);
-    if (fs.existsSync(filePath)) {
-      const data = fs.readFileSync(filePath, 'utf-8');
-      return JSON.parse(data);
-    }
+    const data = await getResilientData<any[]>(filename, []);
+    return Array.isArray(data) ? data : [];
   } catch (error) {
-    console.error(`Error reading local ${filename}:`, error);
+    console.error(`Error reading resilient ${filename}:`, error);
   }
   return [];
 };
@@ -73,9 +69,10 @@ export async function POST(request: Request) {
     const cleanIdentifier = rawIdentifier.trim().toLowerCase();
 
     // ==========================================
-    // 1. Search in Admin Users
+    // 1. Search in Admin Users (merge Supabase + Resilient JSON)
     // ==========================================
     let admin = null;
+    let dbAdmin: any = null;
 
     try {
       const { data, error } = await supabaseAdmin
@@ -85,19 +82,26 @@ export async function POST(request: Request) {
         .single();
       
       if (!error && data) {
-        admin = data;
+        dbAdmin = data;
       }
     } catch (e) {}
 
-    if (!admin) {
-      const localAdmins = readLocalJSON('admin_users.json');
-      admin = localAdmins.find((u: any) => 
-        u.email?.trim().toLowerCase() === cleanIdentifier || u.username?.trim().toLowerCase() === cleanIdentifier
-      );
+    const localAdmins = await readLocalJSON('admin_users.json');
+    const localAdminMatch = localAdmins.find((u: any) =>
+      u.email?.trim().toLowerCase() === cleanIdentifier || u.username?.trim().toLowerCase() === cleanIdentifier
+    );
+
+    if (dbAdmin && localAdminMatch) {
+      admin = { ...dbAdmin, ...localAdminMatch };
+    } else {
+      admin = localAdminMatch || dbAdmin;
     }
 
     if (admin) {
-      if (verifyPassword(password, admin.password)) {
+      const adminPwdOk =
+        verifyPassword(password, admin.password) ||
+        (dbAdmin?.password && dbAdmin.password !== admin.password && verifyPassword(password, dbAdmin.password));
+      if (adminPwdOk) {
         clearFailedAuth(`auth_fail:${clientIp}:${cleanIdentifier}`);
 
         // Upgrade legacy plain text password to PBKDF2 hash
@@ -165,9 +169,10 @@ export async function POST(request: Request) {
     }
 
     // ==========================================
-    // 2. Search in Volunteer Applications
+    // 2. Search in Volunteer Applications (merge Supabase + Resilient JSON)
     // ==========================================
-    let volunteer = null;
+    let volunteer: any = null;
+    let dbVolunteer: any = null;
 
     try {
       const { data, error } = await supabaseAdmin
@@ -177,27 +182,42 @@ export async function POST(request: Request) {
         .single();
 
       if (!error && data) {
-        volunteer = { ...data };
+        dbVolunteer = { ...data };
         try {
           if (data.motivation && data.motivation.trim().startsWith('{')) {
             const parsed = JSON.parse(data.motivation);
-            volunteer.motivation = parsed.text || "";
-            volunteer.profile_photo = parsed.profile_photo || data.profile_photo || "";
-            volunteer.gender = parsed.gender || data.gender || "";
+            dbVolunteer.motivation = parsed.text || "";
+            dbVolunteer.profile_photo = parsed.profile_photo || data.profile_photo || "";
+            dbVolunteer.gender = parsed.gender || data.gender || "";
           }
         } catch (e) {}
       }
     } catch (e) {}
 
-    if (!volunteer) {
-      const localVolunteers = readLocalJSON('volunteer_applications.json');
-      volunteer = localVolunteers.find((u: any) => 
-        u.email?.trim().toLowerCase() === cleanIdentifier || u.name?.trim().toLowerCase() === cleanIdentifier
-      );
+    const localVolunteers = await readLocalJSON('volunteer_applications.json');
+    const localVolMatch = localVolunteers.find((u: any) =>
+      u.email?.trim().toLowerCase() === cleanIdentifier ||
+      u.name?.trim().toLowerCase() === cleanIdentifier ||
+      (dbVolunteer && String(u.id) === String(dbVolunteer.id))
+    );
+
+    if (dbVolunteer && localVolMatch) {
+      volunteer = {
+        ...dbVolunteer,
+        ...localVolMatch,
+        password: localVolMatch.password || dbVolunteer.password,
+      };
+    } else {
+      volunteer = localVolMatch || dbVolunteer;
     }
 
     if (volunteer) {
-      if (!verifyPassword(password, volunteer.password)) {
+      const volPwdOk =
+        verifyPassword(password, volunteer.password) ||
+        (dbVolunteer?.password &&
+          dbVolunteer.password !== volunteer.password &&
+          verifyPassword(password, dbVolunteer.password));
+      if (!volPwdOk) {
         recordFailedAuth(`auth_fail:${clientIp}:${cleanIdentifier}`);
         return NextResponse.json({ success: false, error: "Invalid credentials provided." }, { status: 401 });
       }
@@ -272,9 +292,10 @@ export async function POST(request: Request) {
     }
 
     // ==========================================
-    // 3. Search in Regular Users
+    // 3. Search in Regular Users (merge Supabase + Resilient JSON)
     // ==========================================
-    let user = null;
+    let user: any = null;
+    let dbUser: any = null;
 
     try {
       const { data, error } = await supabase
@@ -284,19 +305,34 @@ export async function POST(request: Request) {
         .maybeSingle();
 
       if (!error && data) {
-        user = data;
+        dbUser = data;
       }
     } catch (e) {}
 
-    if (!user) {
-      const localUsers = readLocalJSON('users.json');
-      user = localUsers.find((u: any) => 
-        u.email?.trim().toLowerCase() === cleanIdentifier || u.username?.trim().toLowerCase() === cleanIdentifier
-      );
+    const localUsers = await readLocalJSON('users.json');
+    const localUserMatch = localUsers.find((u: any) =>
+      u.email?.trim().toLowerCase() === cleanIdentifier ||
+      u.username?.trim().toLowerCase() === cleanIdentifier ||
+      (dbUser && String(u.id) === String(dbUser.id))
+    );
+
+    if (dbUser && localUserMatch) {
+      user = {
+        ...dbUser,
+        ...localUserMatch,
+        password: localUserMatch.password || dbUser.password,
+      };
+    } else {
+      user = localUserMatch || dbUser;
     }
 
     if (user) {
-      if (verifyPassword(password, user.password)) {
+      const userPwdOk =
+        verifyPassword(password, user.password) ||
+        (dbUser?.password &&
+          dbUser.password !== user.password &&
+          verifyPassword(password, dbUser.password));
+      if (userPwdOk) {
         clearFailedAuth(`auth_fail:${clientIp}:${cleanIdentifier}`);
 
         // Upgrade legacy plain text password to PBKDF2 hash

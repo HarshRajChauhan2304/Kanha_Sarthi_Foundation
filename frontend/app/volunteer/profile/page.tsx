@@ -666,7 +666,15 @@ export default function VolunteerProfilePage() {
             </div>
 
             <div>
-              <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-widest mb-2 ml-1">Password</label>
+              <div className="flex items-center justify-between mb-2 ml-1">
+                <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-widest">Password</label>
+                <a
+                  href="/signin?mode=forgot"
+                  className="text-[10px] font-bold text-[#52c47c] hover:underline"
+                >
+                  Forgot Password?
+                </a>
+              </div>
               <div className="relative">
                 <span className="absolute left-4 top-1/2 -translate-y-1/2 text-zinc-500">
                   <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2.5">

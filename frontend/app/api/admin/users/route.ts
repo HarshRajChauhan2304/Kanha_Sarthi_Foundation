@@ -465,8 +465,14 @@ export async function PUT(request: Request) {
         const volUpdate: any = { name: username, email: cleanEmail, phone: phone || "", dob: dob || "", gender: gender || "", ...(avatar ? { profile_photo: avatar } : {}) };
         if (hasNewPassword) volUpdate.password = updatedHash;
         try {
-          await supabaseAdmin.from('volunteer_applications').update(volUpdate).eq('id', cleanId);
-          await supabaseAdmin.from('volunteer_applications').update(volUpdate).eq('email', cleanEmail);
+          const { error: e1 } = await supabaseAdmin.from('volunteer_applications').update(volUpdate).eq('id', cleanId);
+          if (e1) {
+            const safeVolPatch: any = { name: username, email: cleanEmail, phone: phone || "", ...(hasNewPassword ? { password: updatedHash } : {}) };
+            await supabaseAdmin.from('volunteer_applications').update(safeVolPatch).eq('id', cleanId);
+            await supabaseAdmin.from('volunteer_applications').update(safeVolPatch).eq('email', cleanEmail);
+          } else {
+            await supabaseAdmin.from('volunteer_applications').update(volUpdate).eq('email', cleanEmail);
+          }
         } catch (e) {}
         let local = await readLocalJSON('volunteer_applications.json');
         const prevVol = local.find(v => ((cleanId && String(v.id) === cleanId) || (cleanEmail && v.email?.trim().toLowerCase() === cleanEmail)));

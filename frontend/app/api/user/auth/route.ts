@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { supabase, supabaseAdmin } from '@/lib/supabase';
 import fs from 'fs';
 import path from 'path';
-import { getFallbackPath } from '@/lib/db-fallback';
+import { getFallbackPath, getResilientData, saveResilientFallback } from '@/lib/db-fallback';
 import { hashPassword, verifyPassword, isPasswordHashed, sanitizeUser } from '@/lib/security';
 import { isAuthLocked, recordFailedAuth, clearFailedAuth, getClientIp } from '@/lib/rate-limiter';
 import { sanitizeString } from '@/lib/sanitize';
@@ -10,25 +10,21 @@ import { generateAuthToken, requireAuth, attachAuthCookies } from '@/lib/rbac';
 import { logAuditEvent } from '@/lib/audit-logger';
 import { revokeSessionsForEmail } from '@/lib/session-revocation';
 
-const getLocalUsers = (): any[] => {
+const getLocalUsers = async (): Promise<any[]> => {
   try {
-    const dataPath = getFallbackPath('users.json');
-    if (fs.existsSync(dataPath)) {
-      const fileContent = fs.readFileSync(dataPath, 'utf-8');
-      return JSON.parse(fileContent);
-    }
+    const data = await getResilientData<any[]>('users.json', []);
+    return Array.isArray(data) ? data : [];
   } catch (e) {
-    console.error("Error reading local users JSON:", e);
+    console.error("Error reading resilient users JSON:", e);
   }
   return [];
 };
 
-const saveLocalUsers = (users: any[]) => {
+const saveLocalUsers = async (users: any[]) => {
   try {
-    const dataPath = getFallbackPath('users.json');
-    fs.writeFileSync(dataPath, JSON.stringify(users, null, 2), 'utf-8');
+    await saveResilientFallback('users.json', users);
   } catch (e) {
-    console.error("Error writing local users JSON:", e);
+    console.error("Error writing resilient users JSON:", e);
   }
 };
 
@@ -38,7 +34,7 @@ export async function POST(request: Request) {
     const body = await request.json();
     const { action, username, email, phone, password, gender, dob } = body;
 
-    const localUsers = getLocalUsers();
+    const localUsers = await getLocalUsers();
 
     if (action === "signin") {
       const cleanEmail = sanitizeString(email, 100).toLowerCase();
@@ -64,8 +60,8 @@ export async function POST(request: Request) {
         }, { status: 429 });
       }
 
-      let user = null;
-      let useFallback = false;
+      let user: any = null;
+      let dbUser: any = null;
 
       // 1. Try querying Supabase
       try {
@@ -75,21 +71,25 @@ export async function POST(request: Request) {
           .eq('email', cleanEmail)
           .single();
 
-        if (error || !data) {
-          useFallback = true;
-        } else {
-          user = data;
+        if (!error && data) {
+          dbUser = data;
         }
-      } catch (err) {
-        useFallback = true;
+      } catch (err) {}
+
+      // 2. Always check resilient JSON and overlay so updated passwords work everywhere
+      const localMatch = localUsers.find((u: any) => u.email?.trim().toLowerCase() === cleanEmail);
+      if (dbUser && localMatch) {
+        user = { ...dbUser, ...localMatch, password: localMatch.password || dbUser.password };
+      } else {
+        user = localMatch || dbUser;
       }
 
-      // 2. Fall back to local JSON
-      if (useFallback || !user) {
-        user = localUsers.find((u: any) => u.email?.trim().toLowerCase() === cleanEmail);
-      }
+      const pwdValid =
+        user &&
+        (verifyPassword(password, user.password) ||
+          (dbUser?.password && dbUser.password !== user.password && verifyPassword(password, dbUser.password)));
 
-      if (!user || !verifyPassword(password, user.password)) {
+      if (!pwdValid) {
         recordFailedAuth(`auth_fail:${clientIp}:${cleanEmail}`);
         logAuditEvent({
           eventType: 'AUTH_LOGIN_FAILURE',
@@ -111,9 +111,9 @@ export async function POST(request: Request) {
         (async () => {
           try {
             await supabaseAdmin.from('users').update({ password: newHash }).eq('email', user.email);
-            const currentList = getLocalUsers();
+            const currentList = await getLocalUsers();
             const updated = currentList.map((u: any) => u.email === user.email ? { ...u, password: newHash } : u);
-            saveLocalUsers(updated);
+            await saveLocalUsers(updated);
           } catch (e) {}
         })();
       }
@@ -192,7 +192,7 @@ export async function POST(request: Request) {
 
       // 1. Save locally
       localUsers.push(newUser);
-      saveLocalUsers(localUsers);
+      await saveLocalUsers(localUsers);
 
       // 2. Save to Supabase
       try {
@@ -235,7 +235,7 @@ export async function POST(request: Request) {
             dob: dob || ""
           };
           const updatedLocal = localUsers.map(u => u.id === newUser.id ? parsedData : u);
-          saveLocalUsers(updatedLocal);
+          await saveLocalUsers(updatedLocal);
           const signupToken = generateAuthToken({ id: parsedData.id, email: parsedData.email, username: parsedData.username, role: 'user' });
           const res = NextResponse.json({ success: true, user: sanitizeUser(parsedData) });
           return attachAuthCookies(res, signupToken, 'user');
@@ -279,7 +279,7 @@ export async function POST(request: Request) {
           created_at: new Date().toISOString()
         };
         localUsers.unshift(matched);
-        saveLocalUsers(localUsers);
+        await saveLocalUsers(localUsers);
 
         try {
           await supabaseAdmin.from('users').insert([{
@@ -292,7 +292,7 @@ export async function POST(request: Request) {
       } else {
         if (metaAvatar && !matched.avatar) matched.avatar = metaAvatar;
         if (metaName && matched.username === cleanEmail.split('@')[0]) matched.username = sanitizeString(metaName, 60);
-        saveLocalUsers(localUsers);
+        await saveLocalUsers(localUsers);
       }
 
       const oauthToken = generateAuthToken({
@@ -334,10 +334,12 @@ export async function POST(request: Request) {
         return NextResponse.json({ success: false, error: "Access Denied: You cannot modify another user's profile." }, { status: 403 });
       }
 
-      let useFallback = false;
       let updatedUser = null;
+      const cleanCurEmail = currentEmail.trim().toLowerCase();
+      const hashedPassword =
+        newPassword && newPassword.trim() ? hashPassword(newPassword.trim()) : undefined;
 
-      // 1. Try to update in Supabase
+      // 1. Try to update in Supabase (with safe minimal fallback so password update always lands)
       try {
         let updatePayload: any = {
           username: newUsername,
@@ -349,45 +351,44 @@ export async function POST(request: Request) {
           dob: newDob
         };
 
-        let hashedPassword: string | undefined = undefined;
-        if (newPassword && newPassword.trim()) {
-          hashedPassword = hashPassword(newPassword.trim());
+        if (hashedPassword) {
           updatePayload.password = hashedPassword;
         }
 
         let { data, error } = await supabaseAdmin
           .from('users')
           .update(updatePayload)
-          .eq('email', currentEmail.trim().toLowerCase())
+          .eq('email', cleanCurEmail)
           .select()
           .single();
 
-        if (error && error.message?.includes('dob')) {
-          delete updatePayload.dob;
+        if (error) {
+          const safeUserUpdate: any = {
+            ...(newUsername ? { username: newUsername } : {}),
+            ...(newEmail ? { email: newEmail.trim().toLowerCase() } : {}),
+            ...(newPhone !== undefined ? { phone: newPhone } : {}),
+            ...(hashedPassword ? { password: hashedPassword } : {}),
+          };
           const retry = await supabaseAdmin
             .from('users')
-            .update(updatePayload)
-            .eq('email', currentEmail.trim().toLowerCase())
+            .update(safeUserUpdate)
+            .eq('email', cleanCurEmail)
             .select()
             .single();
           data = retry.data;
           error = retry.error;
         }
 
-        if (error) {
-          console.error("Supabase users update error:", error);
-          useFallback = true;
-        } else {
+        if (!error && data) {
           updatedUser = data;
         }
       } catch (err) {
         console.error("Supabase users update exception:", err);
-        useFallback = true;
       }
 
-      // 2. Update locally
+      // 2. Update resilient JSON store with the exact same hash
       const updatedLocalUsers = localUsers.map((u: any) => {
-        if (u.email?.trim().toLowerCase() === currentEmail.trim().toLowerCase()) {
+        if (u.email?.trim().toLowerCase() === cleanCurEmail) {
           return {
             ...u,
             username: newUsername || u.username,
@@ -397,13 +398,13 @@ export async function POST(request: Request) {
             gender: newGender !== undefined ? newGender : u.gender,
             bio: newBio !== undefined ? newBio : u.bio,
             dob: newDob !== undefined ? newDob : u.dob,
-            password: (newPassword && newPassword.trim()) ? hashPassword(newPassword.trim()) : u.password
+            password: hashedPassword || u.password
           };
         }
         return u;
       });
 
-      saveLocalUsers(updatedLocalUsers);
+      await saveLocalUsers(updatedLocalUsers);
 
       const finalUser = updatedUser || updatedLocalUsers.find((u: any) => u.email?.trim().toLowerCase() === (newEmail || currentEmail).trim().toLowerCase());
 

@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabase';
 import fs from 'fs';
-import { getFallbackPath } from '@/lib/db-fallback';
+import { getFallbackPath, getResilientData, saveResilientFallback } from '@/lib/db-fallback';
 import { verifyPassword, hashPassword, isPasswordHashed, sanitizeUser } from '@/lib/security';
 import { isAuthLocked, recordFailedAuth, clearFailedAuth, getClientIp } from '@/lib/rate-limiter';
 import { sanitizeString } from '@/lib/sanitize';
@@ -31,27 +31,25 @@ export async function POST(request: Request) {
     // Clean phone input to match digits-only or exact match
     const cleanPhone = phone.replace(/[^0-9+]/g, "");
 
-    // Load local JSON fallback data to merge
+    // Load resilient JSON data to merge
     let localApps: any[] = [];
     try {
-      const fallbackPath = getFallbackPath('volunteer_applications.json');
-      if (fs.existsSync(fallbackPath)) {
-        localApps = JSON.parse(fs.readFileSync(fallbackPath, 'utf-8'));
-      }
+      const fetched = await getResilientData<any[]>('volunteer_applications.json', []);
+      if (Array.isArray(fetched)) localApps = fetched;
     } catch (e) {
-      console.warn("Failed to read local fallback in login:", e);
+      console.warn("Failed to read resilient fallback in login:", e);
     }
 
     // Search volunteer_applications for matches
     const { data: rawApps, error } = await supabaseAdmin
       .from('volunteer_applications')
       .select('*')
-      .eq('email', email.trim().toLowerCase());
+      .eq('email', cleanEmail);
 
     let apps: any[] = [];
     if (error || !rawApps || rawApps.length === 0) {
-      // Fallback search in local database
-      apps = localApps.filter((la: any) => la.email && la.email.trim().toLowerCase() === email.trim().toLowerCase());
+      // Fallback search in resilient database
+      apps = localApps.filter((la: any) => la.email && la.email.trim().toLowerCase() === cleanEmail);
     } else {
       apps = rawApps.map((item: any) => {
         let newItem = { ...item };
@@ -64,10 +62,18 @@ export async function POST(request: Request) {
           }
         } catch (e) {}
 
-        // Merge from local fallback to ensure we have certificate details
-        const localMatch = localApps.find((la: any) => String(la.id) === String(item.id));
+        // Merge from resilient fallback by ID OR email so newly updated password/details always win
+        const localMatch = localApps.find(
+          (la: any) =>
+            String(la.id) === String(item.id) ||
+            (la.email && item.email && la.email.trim().toLowerCase() === item.email.trim().toLowerCase())
+        );
         if (localMatch) {
-          newItem = { ...newItem, ...localMatch };
+          newItem = {
+            ...newItem,
+            ...localMatch,
+            _dbPassword: item.password,
+          };
         }
         return newItem;
       });
@@ -77,7 +83,10 @@ export async function POST(request: Request) {
     const match = apps.find(app => {
       const appCleanPhone = (app.phone || "").replace(/[^0-9+]/g, "");
       const phoneMatches = appCleanPhone.endsWith(cleanPhone) || cleanPhone.endsWith(appCleanPhone);
-      const passwordMatches = !app.password || verifyPassword(password, app.password);
+      const passwordMatches =
+        !app.password ||
+        verifyPassword(password, app.password) ||
+        (app._dbPassword && verifyPassword(password, app._dbPassword));
       return phoneMatches && passwordMatches;
     });
 

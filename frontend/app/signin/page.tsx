@@ -9,13 +9,22 @@ import { supabase } from "@/lib/supabase";
 export default function SignIn() {
   const router = useRouter();
 
-  // Mode: "signin" | "signup"
-  const [mode, setMode] = useState<"signin" | "signup">("signin");
+  // Mode: "signin" | "signup" | "forgot"
+  const [mode, setMode] = useState<"signin" | "signup" | "forgot">("signin");
 
   // Sign In inputs
   const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
+
+  // Forgot Password states
+  const [forgotIdentifier, setForgotIdentifier] = useState("");
+  const [forgotStep, setForgotStep] = useState<"request" | "verify">("request");
+  const [forgotOtp, setForgotOtp] = useState("");
+  const [forgotNewPassword, setForgotNewPassword] = useState("");
+  const [forgotConfirmPassword, setForgotConfirmPassword] = useState("");
+  const [forgotMaskedEmail, setForgotMaskedEmail] = useState("");
+  const [showForgotPassword, setShowForgotPassword] = useState(false);
 
   // Sign Up inputs
   const [signupUsername, setSignupUsername] = useState("");
@@ -53,6 +62,8 @@ export default function SignIn() {
       const initialMode = params.get("mode") || params.get("tab");
       if (initialMode === "signup") {
         setMode("signup");
+      } else if (initialMode === "forgot") {
+        setMode("forgot");
       }
     }
   }, []);
@@ -121,6 +132,84 @@ export default function SignIn() {
     } catch (err) {
       setLoading(false);
       setError("Network error. Please try again.");
+    }
+  };
+
+  const handleForgotSendOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError("");
+    setSuccessMsg("");
+    if (!forgotIdentifier.trim()) {
+      setError("Please enter your registered email address or username.");
+      return;
+    }
+    setLoading(true);
+    try {
+      const res = await fetch("/api/auth/forgot-password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "send_otp", identifier: forgotIdentifier.trim() }),
+      });
+      const data = await res.json();
+      if (res.ok && data.success) {
+        setForgotMaskedEmail(data.maskedEmail || forgotIdentifier.trim());
+        setForgotStep("verify");
+        setSuccessMsg(data.message || "Reset OTP sent to your registered email.");
+      } else {
+        setError(data.error || "Unable to send reset OTP.");
+      }
+    } catch {
+      setError("Network error while sending reset OTP.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleForgotResetPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError("");
+    setSuccessMsg("");
+    if (!forgotOtp.trim() || forgotOtp.trim().length < 6) {
+      setError("Please enter the 6-digit OTP code.");
+      return;
+    }
+    if (forgotNewPassword.length < 6) {
+      setError("New password must be at least 6 characters long.");
+      return;
+    }
+    if (forgotNewPassword !== forgotConfirmPassword) {
+      setError("Passwords do not match.");
+      return;
+    }
+    setLoading(true);
+    try {
+      const res = await fetch("/api/auth/forgot-password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "reset_password",
+          identifier: forgotIdentifier.trim(),
+          otp: forgotOtp.trim(),
+          newPassword: forgotNewPassword,
+        }),
+      });
+      const data = await res.json();
+      if (res.ok && data.success) {
+        setIdentifier(forgotIdentifier.trim());
+        setPassword("");
+        setForgotOtp("");
+        setForgotNewPassword("");
+        setForgotConfirmPassword("");
+        setForgotStep("request");
+        setMode("signin");
+        setSuccessMsg(data.message || "Password reset successfully! Please sign in.");
+      } else {
+        setError(data.error || "Failed to reset password.");
+      }
+    } catch {
+      setError("Network error while resetting password.");
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -247,12 +336,18 @@ export default function SignIn() {
 
         {/* Heading & Subtitle */}
         <h1 className="text-base sm:text-lg font-black text-gray-900 dark:text-white tracking-tight">
-          {mode === "signin" ? "Welcome Back!" : "Create Account"}
+          {mode === "signin"
+            ? "Welcome Back!"
+            : mode === "signup"
+            ? "Create Account"
+            : "Reset Password"}
         </h1>
         <p className="text-[10px] sm:text-[11px] text-gray-500 dark:text-zinc-400 mt-0.5 leading-tight">
           {mode === "signin"
             ? "Sign in with your username/email and password"
-            : "Register to track your impact and donations"}
+            : mode === "signup"
+            ? "Register to track your impact and donations"
+            : "Verify your registered email to set a new password"}
         </p>
 
         {/* Mode Switcher Tabs: Sign In | Sign Up (Compact) */}
@@ -366,9 +461,24 @@ export default function SignIn() {
             </div>
 
             <div>
-              <label className="block text-[10px] font-bold text-gray-600 dark:text-zinc-400 uppercase tracking-wider mb-0.5">
-                Password *
-              </label>
+              <div className="flex items-center justify-between mb-0.5">
+                <label className="block text-[10px] font-bold text-gray-600 dark:text-zinc-400 uppercase tracking-wider">
+                  Password *
+                </label>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setForgotIdentifier(identifier.trim());
+                    setForgotStep("request");
+                    setError("");
+                    setSuccessMsg("");
+                    setMode("forgot");
+                  }}
+                  className="text-[10px] font-bold text-[#1E4D2B] dark:text-emerald-400 hover:underline cursor-pointer"
+                >
+                  Forgot Password?
+                </button>
+              </div>
               <div className="relative">
                 <input
                   type={showPassword ? "text" : "password"}
@@ -538,6 +648,124 @@ export default function SignIn() {
               </button>
             </div>
           </form>
+        )}
+
+        {/* ======================================================== */}
+        {/* TAB 3: FORGOT PASSWORD (Email OTP Verification + Reset)  */}
+        {/* ======================================================== */}
+        {mode === "forgot" && (
+          <div className="space-y-2.5 mt-2.5 text-left">
+            {forgotStep === "request" ? (
+              <form onSubmit={handleForgotSendOtp} className="space-y-2.5">
+                <div>
+                  <label className="block text-[10px] font-bold text-gray-600 dark:text-zinc-400 uppercase tracking-wider mb-0.5">
+                    Registered Email or Username *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={forgotIdentifier}
+                    onChange={(e) => setForgotIdentifier(e.target.value)}
+                    placeholder="Enter registered email or username"
+                    className="w-full px-2.5 py-2 rounded-lg border border-gray-250 dark:border-zinc-750 bg-white dark:bg-zinc-950 text-xs text-gray-900 dark:text-white focus:outline-none focus:ring-1.5 focus:ring-[#1E4D2B] dark:focus:ring-emerald-500"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={loading}
+                  className="w-full py-2 px-3 rounded-lg bg-[#1E4D2B] hover:bg-[#153e22] dark:bg-emerald-600 dark:hover:bg-emerald-700 text-white font-bold text-xs shadow-sm cursor-pointer disabled:opacity-50"
+                >
+                  {loading ? "Sending OTP..." : "Send Reset OTP to Email"}
+                </button>
+              </form>
+            ) : (
+              <form onSubmit={handleForgotResetPassword} className="space-y-2">
+                <p className="text-[10px] text-emerald-700 dark:text-emerald-400 font-semibold">
+                  Enter the 6-digit OTP sent to {forgotMaskedEmail || forgotIdentifier}:
+                </p>
+                <div>
+                  <label className="block text-[10px] font-bold text-gray-600 dark:text-zinc-400 uppercase tracking-wider mb-0.5">
+                    6-Digit OTP *
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={6}
+                    required
+                    value={forgotOtp}
+                    onChange={(e) => setForgotOtp(e.target.value.replace(/\D/g, ""))}
+                    placeholder="6-digit OTP"
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-gray-250 dark:border-zinc-750 bg-white dark:bg-zinc-950 text-xs text-center tracking-[0.25em] font-black text-gray-900 dark:text-white focus:outline-none focus:ring-1.5 focus:ring-[#1E4D2B]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold text-gray-600 dark:text-zinc-400 uppercase tracking-wider mb-0.5">
+                    New Password *
+                  </label>
+                  <div className="relative">
+                    <input
+                      type={showForgotPassword ? "text" : "password"}
+                      required
+                      minLength={6}
+                      value={forgotNewPassword}
+                      onChange={(e) => setForgotNewPassword(e.target.value)}
+                      placeholder="Min 6 characters"
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-gray-250 dark:border-zinc-750 bg-white dark:bg-zinc-950 text-xs text-gray-900 dark:text-white focus:outline-none focus:ring-1.5 focus:ring-[#1E4D2B]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowForgotPassword(!showForgotPassword)}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 text-[10px] font-bold cursor-pointer"
+                    >
+                      {showForgotPassword ? "Hide" : "Show"}
+                    </button>
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold text-gray-600 dark:text-zinc-400 uppercase tracking-wider mb-0.5">
+                    Confirm New Password *
+                  </label>
+                  <input
+                    type={showForgotPassword ? "text" : "password"}
+                    required
+                    minLength={6}
+                    value={forgotConfirmPassword}
+                    onChange={(e) => setForgotConfirmPassword(e.target.value)}
+                    placeholder="Re-enter new password"
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-gray-250 dark:border-zinc-750 bg-white dark:bg-zinc-950 text-xs text-gray-900 dark:text-white focus:outline-none focus:ring-1.5 focus:ring-[#1E4D2B]"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={loading}
+                  className="w-full py-2 px-3 rounded-lg bg-[#1E4D2B] hover:bg-[#153e22] dark:bg-emerald-600 dark:hover:bg-emerald-700 text-white font-bold text-xs shadow-sm cursor-pointer disabled:opacity-50"
+                >
+                  {loading ? "Resetting..." : "Reset Password & Sign In"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setForgotStep("request")}
+                  className="w-full py-1 text-[10px] font-bold text-gray-500 hover:underline cursor-pointer"
+                >
+                  Resend OTP / Change Email
+                </button>
+              </form>
+            )}
+
+            <div className="text-center pt-1 text-[10px]">
+              <button
+                type="button"
+                onClick={() => {
+                  setMode("signin");
+                  setError("");
+                  setSuccessMsg("");
+                }}
+                className="font-bold text-[#1E4D2B] dark:text-emerald-400 hover:underline cursor-pointer"
+              >
+                ← Back to Sign In
+              </button>
+            </div>
+          </div>
         )}
 
         {/* ======================================================== */}
