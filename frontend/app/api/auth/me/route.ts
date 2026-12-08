@@ -3,6 +3,8 @@ import { requireAuth } from '@/lib/rbac';
 import { supabaseAdmin } from '@/lib/supabase';
 import { getResilientData } from '@/lib/db-fallback';
 import { sanitizeUser } from '@/lib/security';
+import { resolveMemberAccess } from '@/lib/ngo-roles-server';
+import { ALL_NGO_PERMISSIONS } from '@/lib/ngo-roles';
 
 export const dynamic = 'force-dynamic';
 
@@ -38,14 +40,17 @@ export async function GET(request: Request) {
     return NextResponse.json({
       authenticated: true,
       role: 'admin',
-      user: sanitizeUser(
-        adminRecord || {
+      user: sanitizeUser({
+        ...(adminRecord || {
           id,
           username: auth.user.username || 'Admin',
           email: cleanEmail,
           role: 'admin',
-        }
-      ),
+        }),
+        ngo_role: 'Admin',
+        ngo_role_color: 'amber',
+        permissions: ALL_NGO_PERMISSIONS,
+      }),
     });
   }
 
@@ -82,10 +87,17 @@ export async function GET(request: Request) {
       return NextResponse.json({ authenticated: false, role: null, user: null }, { status: 200 });
     }
 
+    const access = await resolveMemberAccess(auth.user);
+
     return NextResponse.json({
       authenticated: true,
       role: 'volunteer',
-      user: sanitizeUser(volRecord),
+      user: sanitizeUser({
+        ...volRecord,
+        ngo_role: access.ngoRole,
+        ngo_role_color: access.roleColor,
+        permissions: access.permissions,
+      }),
     });
   }
 

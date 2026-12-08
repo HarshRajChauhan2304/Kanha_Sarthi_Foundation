@@ -8,6 +8,11 @@ import BirthdayWishModal from "@/components/BirthdayWishModal";
 import VolunteerIdCard, { VolunteerIdCardData } from "@/components/VolunteerIdCard";
 import { exportVolunteerIdCardPDF } from "@/lib/report-export";
 import {
+  NGO_PERMISSION_OPTIONS,
+  NgoPermission,
+  memberHasPermission,
+} from "@/lib/ngo-roles";
+import {
   FoundationEvent,
   LeaveRequestRecord,
   formatEventDate,
@@ -24,6 +29,9 @@ interface Volunteer {
   status: string;
   created_at: string;
   role?: string;
+  ngo_role?: string;
+  ngo_role_color?: string;
+  permissions?: NgoPermission[];
   profile_photo?: string;
   gender?: string;
   dob?: string;
@@ -898,9 +906,9 @@ export default function VolunteerProfilePage() {
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
                   <div>
-                    <label className="text-[10px] font-bold text-zinc-400 uppercase tracking-widest block">Account Role / Designation</label>
-                    <p className="text-sm font-extrabold text-blue-300 mt-1 flex items-center gap-1.5">
-                      <span>🛡️</span> {volunteer?.role || "Volunteer Member"}
+                    <label className="text-[10px] font-bold text-zinc-400 uppercase tracking-widest block">Assigned NGO Role / Designation</label>
+                    <p className="text-sm font-extrabold text-[#F3A61E] mt-1 flex items-center gap-1.5">
+                      <span>🛡️</span> {volunteer?.ngo_role || volunteer?.id_card?.role || volunteer?.role || "Volunteer"}
                     </p>
                   </div>
                   <div>
@@ -964,6 +972,111 @@ export default function VolunteerProfilePage() {
                   </div>
                 </div>
 
+                {/* Role-Based Portal Access & Functionality Modules */}
+                <div className="bg-zinc-950/60 border border-zinc-800 rounded-2xl p-5 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h3 className="text-xs font-black uppercase tracking-wider text-[#F3A61E]">
+                        🔓 Your Role Access &amp; Modules ({volunteer?.ngo_role || volunteer?.id_card?.role || "Volunteer"})
+                      </h3>
+                      <p className="text-[11px] text-zinc-400 mt-0.5">
+                        Features unlocked by your Admin-assigned NGO role.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                    <a
+                      href="/attendance"
+                      className="p-3 rounded-xl bg-emerald-950/35 border border-emerald-500/30 hover:border-[#52c47c] transition-all flex items-center justify-between"
+                    >
+                      <div>
+                        <span className="text-xs font-black text-white block">📋 Event Attendance &amp; Leave</span>
+                        <span className="text-[10px] text-zinc-400">Mark daily attendance &amp; request leave</span>
+                      </div>
+                      <span className="text-[#52c47c] text-xs font-black">↗</span>
+                    </a>
+
+                    {memberHasPermission(volunteer, "manage_beneficiaries") && (
+                      <a
+                        href="/admin/beneficiaries"
+                        className="p-3 rounded-xl bg-zinc-900/70 border border-zinc-800 hover:border-[#52c47c] transition-all flex items-center justify-between"
+                      >
+                        <div>
+                          <span className="text-xs font-black text-white block">
+                            🤝 Beneficiaries {memberHasPermission(volunteer, "verify_beneficiaries") ? "& Verify" : "Registry"}
+                          </span>
+                          <span className="text-[10px] text-zinc-400">
+                            {memberHasPermission(volunteer, "verify_beneficiaries")
+                              ? "Add, view & verify beneficiaries"
+                              : "Register & view beneficiaries"}
+                          </span>
+                        </div>
+                        <span className="text-[#52c47c] text-xs font-black">↗</span>
+                      </a>
+                    )}
+
+                    {(memberHasPermission(volunteer, "manage_events") ||
+                      memberHasPermission(volunteer, "verify_attendance")) && (
+                      <a
+                        href="/admin/events"
+                        className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/35 hover:border-[#F3A61E] transition-all flex items-center justify-between"
+                      >
+                        <div>
+                          <span className="text-xs font-black text-[#F3A61E] block">
+                            📅 Manage Events &amp; Verify Attendance
+                          </span>
+                          <span className="text-[10px] text-zinc-300">Create events, approve leave &amp; PDF reports</span>
+                        </div>
+                        <span className="text-[#F3A61E] text-xs font-black">↗</span>
+                      </a>
+                    )}
+
+                    {memberHasPermission(volunteer, "manage_id_cards") && (
+                      <a
+                        href="/admin/id-card"
+                        className="p-3 rounded-xl bg-blue-500/10 border border-blue-500/35 hover:border-blue-400 transition-all flex items-center justify-between"
+                      >
+                        <div>
+                          <span className="text-xs font-black text-blue-300 block">🆔 ID Card Studio</span>
+                          <span className="text-[10px] text-zinc-300">Generate &amp; issue CR80 ID cards</span>
+                        </div>
+                        <span className="text-blue-300 text-xs font-black">↗</span>
+                      </a>
+                    )}
+
+                    {memberHasPermission(volunteer, "view_donations") && (
+                      <a
+                        href="/admin/donations"
+                        className="p-3 rounded-xl bg-purple-500/10 border border-purple-500/35 hover:border-purple-400 transition-all flex items-center justify-between"
+                      >
+                        <div>
+                          <span className="text-xs font-black text-purple-300 block">💰 Donations Ledger</span>
+                          <span className="text-[10px] text-zinc-300">View donations &amp; donor reports</span>
+                        </div>
+                        <span className="text-purple-300 text-xs font-black">↗</span>
+                      </a>
+                    )}
+                  </div>
+
+                  {Array.isArray(volunteer?.permissions) && volunteer.permissions.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5 pt-2 border-t border-zinc-800/70">
+                      {volunteer.permissions.map((p) => {
+                        const meta = NGO_PERMISSION_OPTIONS.find((o) => o.key === p);
+                        return (
+                          <span
+                            key={p}
+                            className="px-2 py-0.5 rounded bg-zinc-900 border border-zinc-800 text-[10px] font-bold text-zinc-300"
+                          >
+                            ✓ {meta?.label || p}
+                          </span>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                {/* Areas of Interest */}
                 <div>
                   <label className="text-[10px] font-bold text-zinc-400 uppercase tracking-widest block">Areas of Interest / Skills</label>
                   <div className="flex flex-wrap gap-2 mt-2">

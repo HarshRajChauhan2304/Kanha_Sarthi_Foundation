@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getResilientData, saveResilientFallback } from '@/lib/db-fallback';
 import { requireAuth } from '@/lib/rbac';
+import { resolveMemberAccess } from '@/lib/ngo-roles-server';
 import { sanitizeString } from '@/lib/sanitize';
 import { logAuditEvent } from '@/lib/audit-logger';
 import { getClientIp } from '@/lib/rate-limiter';
@@ -156,13 +157,20 @@ export async function GET(request: Request) {
   }
 }
 
-// POST create a new event (Admin Only — supports adding multiple events)
+// POST create a new event (Admin OR member with 'manage_events' permission)
 export async function POST(request: Request) {
-  const auth = await requireAuth(request, ['admin']);
+  const auth = await requireAuth(request, ['admin', 'volunteer']);
   if (!auth.authorized) {
     return NextResponse.json(
-      { success: false, error: auth.error || 'Admin access required to create events' },
+      { success: false, error: auth.error || 'Authentication required' },
       { status: auth.status }
+    );
+  }
+  const access = await resolveMemberAccess(auth.user);
+  if (!access.isAdmin && !access.hasPermission('manage_events')) {
+    return NextResponse.json(
+      { success: false, error: 'Forbidden: Event management access required.' },
+      { status: 403 }
     );
   }
 
@@ -227,13 +235,20 @@ export async function POST(request: Request) {
   }
 }
 
-// PUT update event / assigned members / event report (Admin Only)
+// PUT update event / assigned members / event report (Admin OR 'manage_events')
 export async function PUT(request: Request) {
-  const auth = await requireAuth(request, ['admin']);
+  const auth = await requireAuth(request, ['admin', 'volunteer']);
   if (!auth.authorized) {
     return NextResponse.json(
-      { success: false, error: auth.error || 'Admin access required to update events' },
+      { success: false, error: auth.error || 'Authentication required' },
       { status: auth.status }
+    );
+  }
+  const access = await resolveMemberAccess(auth.user);
+  if (!access.isAdmin && !access.hasPermission('manage_events')) {
+    return NextResponse.json(
+      { success: false, error: 'Forbidden: Event management access required.' },
+      { status: 403 }
     );
   }
 
@@ -303,13 +318,20 @@ export async function PUT(request: Request) {
   }
 }
 
-// DELETE event (Admin Only)
+// DELETE event (Admin OR 'manage_events')
 export async function DELETE(request: Request) {
-  const auth = await requireAuth(request, ['admin']);
+  const auth = await requireAuth(request, ['admin', 'volunteer']);
   if (!auth.authorized) {
     return NextResponse.json(
-      { success: false, error: auth.error || 'Admin access required to delete events' },
+      { success: false, error: auth.error || 'Authentication required' },
       { status: auth.status }
+    );
+  }
+  const access = await resolveMemberAccess(auth.user);
+  if (!access.isAdmin && !access.hasPermission('manage_events')) {
+    return NextResponse.json(
+      { success: false, error: 'Forbidden: Event management access required.' },
+      { status: 403 }
     );
   }
 

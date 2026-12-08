@@ -4,6 +4,11 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { createSession, clearAllSessions, isSessionExpired, verifyServerSession } from '@/lib/session';
 import causesDataFallback from '@/data/causes.json';
 import { exportDonationsPDF } from '@/lib/report-export';
+import {
+  NGO_PERMISSION_OPTIONS,
+  NgoPermission,
+  NgoRoleDefinition,
+} from '@/lib/ngo-roles';
 
 // Models
 interface Cause {
@@ -383,6 +388,19 @@ export default function AdminPanelPage() {
   const [formTransactionDate, setFormTransactionDate] = useState("");
   const [formPassword, setFormPassword] = useState("");
   const [formRole, setFormRole] = useState("user");
+  const [formNgoRole, setFormNgoRole] = useState("Volunteer");
+  const [ngoRolesList, setNgoRolesList] = useState<NgoRoleDefinition[]>([]);
+  const [showRoleBuilderModal, setShowRoleBuilderModal] = useState(false);
+  const [editingNgoRole, setEditingNgoRole] = useState<NgoRoleDefinition | null>(null);
+  const [roleFormName, setRoleFormName] = useState("");
+  const [roleFormDesc, setRoleFormDesc] = useState("");
+  const [roleFormColor, setRoleFormColor] = useState("emerald");
+  const [roleFormPermissions, setRoleFormPermissions] = useState<NgoPermission[]>([
+    "view_events",
+    "mark_self_attendance",
+  ]);
+  const [savingNgoRole, setSavingNgoRole] = useState(false);
+  const [assigningNgoRoleKey, setAssigningNgoRoleKey] = useState<string | null>(null);
   const [formAadharNumber, setFormAadharNumber] = useState("");
   const [formAadharUploadUrl, setFormAadharUploadUrl] = useState("");
   const [formInternshipDuration, setFormInternshipDuration] = useState("1 Month");
@@ -726,6 +744,13 @@ export default function AdminPanelPage() {
         const data = await res.json();
         setVolApps(Array.isArray(data) ? data : []);
         try {
+          const rolesRes = await fetch('/api/roles', { cache: 'no-store' });
+          if (rolesRes.ok) {
+            const rJson = await rolesRes.json();
+            if (rJson?.success && Array.isArray(rJson.roles)) setNgoRolesList(rJson.roles);
+          }
+        } catch {}
+        try {
           const waRes = await fetch('/api/volunteer/approval-settings', { cache: 'no-store' });
           if (waRes.ok) {
             const waData = await waRes.json();
@@ -796,11 +821,19 @@ export default function AdminPanelPage() {
         setStatsCards(Array.isArray(data) ? data : []);
       } else if (activeTab === "RoleManagement" || activeTab === "Users") {
         try {
-          const userRes = await fetch('/api/admin/users', { headers: getAdminAuthHeaders(), cache: 'no-store' });
+          const [userRes, rolesRes, volRes] = await Promise.all([
+            fetch('/api/admin/users', { headers: getAdminAuthHeaders(), cache: 'no-store' }),
+            fetch('/api/roles', { cache: 'no-store' }),
+            fetch('/api/volunteer', { cache: 'no-store' }),
+          ]);
           const userData = await userRes.json();
           setUsersList(userData.success && Array.isArray(userData.users) ? userData.users : []);
-
-          const volRes = await fetch('/api/volunteer', { cache: 'no-store' });
+          if (rolesRes.ok) {
+            const rolesData = await rolesRes.json();
+            if (rolesData?.success && Array.isArray(rolesData.roles)) {
+              setNgoRolesList(rolesData.roles);
+            }
+          }
           const volData = await volRes.json();
           setVolApps(Array.isArray(volData) ? volData.filter((a: any) => a.status === "Approved") : []);
         } catch (roleErr) {
@@ -1295,6 +1328,7 @@ export default function AdminPanelPage() {
     setFormVolunteerId("");
     setFormPassword("");
     setFormRole("user");
+    setFormNgoRole("Volunteer");
 
     if (activeTab === "StatsCards") {
       setFormImage("rupee");
@@ -1401,6 +1435,7 @@ export default function AdminPanelPage() {
       setFormDesc(item.motivation || "");
       setFormSkills(item.skills || []);
       setFormStatus(item.status || "Pending");
+      setFormNgoRole(item.ngo_role || item.id_card?.role || "Volunteer");
       setFormGender(item.gender || "");
       setFormDob(item.dob || "");
       setFormPassword("");
@@ -1420,6 +1455,7 @@ export default function AdminPanelPage() {
       setFormGender(item.gender || "Male");
       setFormPassword("");
       setFormRole(item.role || "user");
+      setFormNgoRole(item.ngo_role || "Volunteer");
       setFormProfilePhoto(item.avatar || "");
     } else if (activeTab === "Tasks") {
       setTaskFormVolunteerId(item.volunteer_id?.toString() || "");
@@ -1613,6 +1649,7 @@ export default function AdminPanelPage() {
         motivation: formDesc,
         skills: formSkills,
         status: formStatus,
+        ngo_role: formNgoRole || "Volunteer",
         gender: formGender,
         dob: formDob,
         ...(formPassword && formPassword.trim() ? { password: formPassword.trim() } : {}),
@@ -1713,7 +1750,8 @@ export default function AdminPanelPage() {
         gender: formGender || "Male",
         ...(formPassword && formPassword.trim() ? { password: formPassword.trim() } : (!editingItem ? { password: "User@123" } : {})),
         avatar: formProfilePhoto,
-        role: activeTab === "Users" ? "user" : formRole
+        role: activeTab === "Users" ? "user" : formRole,
+        ngo_role: (activeTab === "RoleManagement" && formRole === "volunteer") ? formNgoRole : "Volunteer",
       };
     }
 
@@ -1877,6 +1915,124 @@ export default function AdminPanelPage() {
     } catch (e) {
       console.error("Role update error:", e);
       triggerAlert("Error performing role update.");
+    }
+  };
+
+  const handleOpenCreateNgoRole = () => {
+    setEditingNgoRole(null);
+    setRoleFormName("");
+    setRoleFormDesc("");
+    setRoleFormColor("emerald");
+    setRoleFormPermissions(["view_events", "mark_self_attendance", "manage_beneficiaries"]);
+    setShowRoleBuilderModal(true);
+  };
+
+  const handleOpenEditNgoRole = (role: NgoRoleDefinition) => {
+    setEditingNgoRole(role);
+    setRoleFormName(role.name);
+    setRoleFormDesc(role.description || "");
+    setRoleFormColor(role.color || "emerald");
+    setRoleFormPermissions(Array.isArray(role.permissions) ? role.permissions : []);
+    setShowRoleBuilderModal(true);
+  };
+
+  const toggleRolePermission = (perm: NgoPermission) => {
+    setRoleFormPermissions((prev) =>
+      prev.includes(perm) ? prev.filter((p) => p !== perm) : [...prev, perm]
+    );
+  };
+
+  const handleSaveNgoRole = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!roleFormName.trim()) {
+      triggerAlert("Please enter Role Name.");
+      return;
+    }
+    setSavingNgoRole(true);
+    try {
+      const method = editingNgoRole ? "PUT" : "POST";
+      const res = await fetch("/api/roles", {
+        method,
+        headers: getAdminAuthHeaders(),
+        body: JSON.stringify({
+          ...(editingNgoRole ? { id: editingNgoRole.id } : {}),
+          name: roleFormName.trim(),
+          description: roleFormDesc.trim(),
+          color: roleFormColor,
+          permissions: roleFormPermissions,
+        }),
+      });
+      const data = await res.json();
+      if (res.ok && data.success) {
+        setShowRoleBuilderModal(false);
+        if (Array.isArray(data.roles)) setNgoRolesList(data.roles);
+        triggerAlert(
+          editingNgoRole
+            ? `NGO Role "${roleFormName}" updated!`
+            : `NGO Role "${roleFormName}" created!`
+        );
+        fetchData();
+      } else {
+        triggerAlert(data.error || "Failed to save NGO role.");
+      }
+    } catch {
+      triggerAlert("Error saving NGO role.");
+    } finally {
+      setSavingNgoRole(false);
+    }
+  };
+
+  const handleDeleteNgoRole = async (role: NgoRoleDefinition) => {
+    if (!window.confirm(`Delete custom NGO role "${role.name}"? Assigned members will revert to "Volunteer".`)) {
+      return;
+    }
+    try {
+      const res = await fetch(`/api/roles?id=${encodeURIComponent(String(role.id))}`, {
+        method: "DELETE",
+        headers: getAdminAuthHeaders(),
+      });
+      const data = await res.json();
+      if (res.ok && data.success) {
+        if (Array.isArray(data.roles)) setNgoRolesList(data.roles);
+        triggerAlert(`Deleted NGO Role "${role.name}".`);
+        fetchData();
+      } else {
+        triggerAlert(data.error || "Failed to delete NGO role.");
+      }
+    } catch {
+      triggerAlert("Error deleting NGO role.");
+    }
+  };
+
+  const handleAssignMemberNgoRole = async (
+    member: { volunteer_id?: number | string; id?: number | string; email?: string; name?: string },
+    ngoRoleName: string
+  ) => {
+    const busyKey = String(member.email || member.id || member.volunteer_id || "");
+    setAssigningNgoRoleKey(busyKey);
+    try {
+      const res = await fetch("/api/roles", {
+        method: "PATCH",
+        headers: getAdminAuthHeaders(),
+        body: JSON.stringify({
+          volunteer_id: member.volunteer_id ?? member.id,
+          email: member.email,
+          ngo_role: ngoRoleName,
+        }),
+      });
+      const data = await res.json();
+      if (res.ok && data.success) {
+        triggerAlert(
+          `Assigned "${ngoRoleName}" role & portal permissions to ${member.name || member.email}!`
+        );
+        fetchData();
+      } else {
+        triggerAlert(data.error || "Failed to assign NGO role.");
+      }
+    } catch {
+      triggerAlert("Error assigning NGO role.");
+    } finally {
+      setAssigningNgoRoleKey(null);
     }
   };
 
@@ -3703,7 +3859,36 @@ export default function AdminPanelPage() {
                           className="h-9 w-9 object-cover rounded-full border border-zinc-850 shadow-sm"
                         />
                         <div>
-                          <p className="text-sm font-bold text-white">{app.name}</p>
+                          <p className="text-sm font-bold text-white flex flex-wrap items-center gap-1.5">
+                            <span>{app.name}</span>
+                            {app.status === "Approved" && (
+                              <span className="px-2 py-0.5 rounded bg-blue-500/15 text-blue-300 border border-blue-500/30 text-[9px] font-black uppercase">
+                                {(app as any).ngo_role || (app.id_card as any)?.role || "Volunteer"}
+                              </span>
+                            )}
+                          </p>
+                          {app.status === "Approved" && ngoRolesList.length > 0 && (
+                            <div className="mt-1">
+                              <select
+                                value={(app as any).ngo_role || (app.id_card as any)?.role || "Volunteer"}
+                                disabled={assigningNgoRoleKey === String(app.email || app.id)}
+                                onChange={(e) =>
+                                  handleAssignMemberNgoRole(
+                                    { volunteer_id: app.id, email: app.email, name: app.name },
+                                    e.target.value
+                                  )
+                                }
+                                className="px-2 py-0.5 bg-zinc-950 border border-zinc-800 rounded-lg text-[10px] font-bold text-[#F3A61E] cursor-pointer"
+                                title="Assign NGO Role & Profile Permissions"
+                              >
+                                {ngoRolesList.map((r) => (
+                                  <option key={String(r.id)} value={r.name}>
+                                    Role: {r.name}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                          )}
                           <p className="text-[10px] text-zinc-400 font-bold mt-0.5">{app.email}</p>
                           <div className="flex flex-col gap-0.5 mt-0.5">
                             <p className="text-[10px] text-emerald-450 font-black cursor-pointer inline-flex items-center gap-1" onClick={() => window.open(`https://wa.me/${app.phone.replace(/[^0-9]/g, "")}`, "_blank")}>
@@ -4058,11 +4243,102 @@ export default function AdminPanelPage() {
 
             {activeTab === "RoleManagement" && (
               <div className="space-y-6 p-6 text-left">
+                {/* 1. Custom NGO Role Builder (Create / Edit / Delete Roles & Access Permissions) */}
+                <div className="bg-zinc-900/40 border border-zinc-800/85 rounded-2xl p-6 space-y-5">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                    <div>
+                      <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-[#52c47c] border border-emerald-500/30 text-[10px] font-black uppercase">
+                        Custom NGO Roles &amp; Access Builder
+                      </span>
+                      <h3 className="text-lg font-bold text-white mt-1.5">
+                        Create, Edit &amp; Delete NGO Roles ({ngoRolesList.length})
+                      </h3>
+                      <p className="text-xs text-zinc-400 mt-0.5">
+                        All members start by signing up via the Volunteer form. Create any NGO role (Founder, Co-Founder, Treasurer, Coordinator, etc.), configure its permissions, and assign it below so that member automatically unlocks matching functionality on their profile.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleOpenCreateNgoRole}
+                      className="px-4 py-2.5 bg-[#F3A61E] hover:bg-[#d68f12] text-black text-xs font-black uppercase rounded-xl cursor-pointer shadow shrink-0 self-start"
+                    >
+                      + Create New NGO Role
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
+                    {ngoRolesList.map((roleItem: any) => (
+                      <div
+                        key={String(roleItem.id)}
+                        className="p-4 rounded-2xl bg-zinc-950/75 border border-zinc-800 flex flex-col justify-between gap-3"
+                      >
+                        <div className="space-y-2">
+                          <div className="flex items-start justify-between gap-2">
+                            <div>
+                              <h4 className="text-sm font-black text-white flex items-center gap-1.5">
+                                <span>🏷️</span>
+                                <span>{roleItem.name}</span>
+                              </h4>
+                              <span className="text-[10px] font-bold text-zinc-400">
+                                {roleItem.member_count || 0} Member(s) Assigned
+                                {roleItem.slug === "volunteer" ? " • Base Role" : ""}
+                              </span>
+                            </div>
+                            <span className="px-2 py-0.5 rounded bg-emerald-500/15 text-[#52c47c] border border-emerald-500/30 text-[9px] font-black">
+                              {(roleItem.permissions || []).length} Access Rules
+                            </span>
+                          </div>
+                          {roleItem.description && (
+                            <p className="text-[11px] text-zinc-400 leading-relaxed">
+                              {roleItem.description}
+                            </p>
+                          )}
+                          <div className="flex flex-wrap gap-1 pt-1">
+                            {(roleItem.permissions || []).map((pKey: NgoPermission) => {
+                              const meta = NGO_PERMISSION_OPTIONS.find((o) => o.key === pKey);
+                              return (
+                                <span
+                                  key={pKey}
+                                  className="px-2 py-0.5 rounded bg-zinc-900 border border-zinc-800 text-[9px] font-bold text-zinc-300"
+                                >
+                                  ✓ {meta?.label || pKey}
+                                </span>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        <div className="flex items-center justify-end gap-2 pt-2 border-t border-zinc-800/80">
+                          <button
+                            type="button"
+                            onClick={() => handleOpenEditNgoRole(roleItem)}
+                            className="px-3 py-1 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-amber-300 border border-zinc-800 text-[10px] font-bold cursor-pointer"
+                          >
+                            ✏️ Edit Role / Access
+                          </button>
+                          {roleItem.slug !== "volunteer" && (
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteNgoRole(roleItem)}
+                              className="px-3 py-1 rounded-lg bg-red-950/40 hover:bg-red-900/50 text-red-400 border border-red-900/40 text-[10px] font-bold cursor-pointer"
+                            >
+                              Delete
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {/* 2. Registered Users & Dynamic Member NGO Role Assignment */}
                 <div className="bg-zinc-900/40 border border-zinc-800/85 rounded-2xl p-6">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
                     <div>
-                      <h3 className="text-lg font-bold text-white">Registered Users & Role Manager</h3>
-                      <p className="text-xs text-zinc-400 mt-1">Change any user's role to automatically migrate them to User, Volunteer, or Admin lists.</p>
+                      <h3 className="text-lg font-bold text-white">Registered Members &amp; Role Assignment</h3>
+                      <p className="text-xs text-zinc-400 mt-1">
+                        Assign an NGO Role (Founder, Co-Founder, Volunteer, or Custom Role) to any approved member to grant matching functionality on their profile, or change System Level (User / Volunteer / Admin).
+                      </p>
                     </div>
                     <span className="px-3 py-1 bg-zinc-800 rounded-full text-xs font-black text-[#F3A61E] self-start sm:self-center">
                       {usersList.length} Total Accounts
@@ -4077,8 +4353,8 @@ export default function AdminPanelPage() {
                           <th className="px-6 py-4">Email Address</th>
                           <th className="px-6 py-4">Phone</th>
                           <th className="px-6 py-4">DOB / Gender</th>
-                          <th className="px-6 py-4">Security</th>
-                          <th className="px-6 py-4">Role Designation</th>
+                          <th className="px-6 py-4">System Access</th>
+                          <th className="px-6 py-4">NGO Role &amp; Profile Access</th>
                           <th className="px-6 py-4 text-right">Actions</th>
                         </tr>
                       </thead>
@@ -4086,7 +4362,16 @@ export default function AdminPanelPage() {
                         {usersList.map((user) => (
                           <tr key={user.id} className="hover:bg-zinc-900/20 transition-colors">
                             <td className="px-6 py-4 whitespace-nowrap">
-                              <p className="text-sm font-bold text-white">{user.name}</p>
+                              <div className="flex items-center gap-2.5">
+                                {user.avatar && (
+                                  <img
+                                    src={user.avatar}
+                                    alt={user.name}
+                                    className="h-7 w-7 rounded-full object-cover border border-zinc-800"
+                                  />
+                                )}
+                                <p className="text-sm font-bold text-white">{user.name}</p>
+                              </div>
                             </td>
                             <td className="px-6 py-4 whitespace-nowrap">
                               <p className="text-xs text-zinc-300">{user.email}</p>
@@ -4099,20 +4384,39 @@ export default function AdminPanelPage() {
                               {user.gender && <p className="text-[10px] text-zinc-500 font-bold">{user.gender}</p>}
                             </td>
                             <td className="px-6 py-4 whitespace-nowrap">
-                              <span className="inline-flex items-center gap-1 font-bold text-[10px] bg-emerald-950/40 border border-emerald-800/40 text-emerald-400 px-2 py-0.5 rounded-lg">
-                                🔒 Encrypted
-                              </span>
-                            </td>
-                            <td className="px-6 py-4 whitespace-nowrap">
                               <select
                                 value={user.role}
                                 onChange={(e) => handlePromote(e.target.value as any, user.email)}
                                 className="px-3.5 py-1.5 bg-zinc-950 border border-zinc-850 rounded-xl text-xs font-bold text-white focus:outline-none focus:ring-1 focus:ring-[#F3A61E] cursor-pointer"
                               >
                                 <option value="user">User</option>
-                                <option value="volunteer">Volunteer</option>
-                                <option value="admin">Admin</option>
+                                <option value="volunteer">Volunteer / Member</option>
+                                <option value="admin">Full Admin</option>
                               </select>
+                            </td>
+                            <td className="px-6 py-4 whitespace-nowrap">
+                              {user.role === "volunteer" ? (
+                                <select
+                                  value={user.ngo_role || "Volunteer"}
+                                  disabled={assigningNgoRoleKey === String(user.email || user.id)}
+                                  onChange={(e) => handleAssignMemberNgoRole(user, e.target.value)}
+                                  className="px-3.5 py-1.5 bg-zinc-950 border border-emerald-500/40 rounded-xl text-xs font-black text-[#52c47c] focus:outline-none focus:ring-1 focus:ring-[#52c47c] cursor-pointer"
+                                >
+                                  {ngoRolesList.map((r) => (
+                                    <option key={String(r.id)} value={r.name}>
+                                      {r.name}
+                                    </option>
+                                  ))}
+                                </select>
+                              ) : user.role === "admin" ? (
+                                <span className="px-2.5 py-1 rounded-lg bg-amber-500/15 text-[#F3A61E] border border-amber-500/30 text-[10px] font-black uppercase">
+                                  Full Super Admin
+                                </span>
+                              ) : (
+                                <span className="text-[10px] text-zinc-500 italic">
+                                  Switch to Volunteer/Member to assign NGO role
+                                </span>
+                              )}
                             </td>
                             <td className="px-6 py-4 whitespace-nowrap text-right text-sm font-medium">
                               <div className="flex justify-end gap-2">
@@ -7122,6 +7426,21 @@ export default function AdminPanelPage() {
                     </div>
 
                     <div>
+                      <label className="block text-xs font-bold text-[#F3A61E] uppercase tracking-wider mb-1.5">
+                        Assigned NGO Role &amp; Portal Access (Founder / Co-Founder / Volunteer / Custom)
+                      </label>
+                      <select
+                        value={formNgoRole}
+                        onChange={(e) => setFormNgoRole(e.target.value)}
+                        className="w-full px-4 py-2.5 bg-zinc-950 border border-emerald-500/30 rounded-xl text-sm font-bold text-[#52c47c] focus:outline-none"
+                      >
+                        {(ngoRolesList.length > 0 ? ngoRolesList : [{ id: "def", name: "Volunteer" }, { id: "cof", name: "Co-Founder" }, { id: "fnd", name: "Founder" }, { id: "crd", name: "Coordinator" }]).map((r: any) => (
+                          <option key={String(r.id)} value={r.name}>{r.name}</option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
                       <label className="block text-xs font-bold text-zinc-400 uppercase tracking-wider mb-1.5">
                         Volunteer Password {editingItem && <span className="text-zinc-500 font-normal lowercase">(leave empty to keep current)</span>}
                       </label>
@@ -7916,12 +8235,28 @@ export default function AdminPanelPage() {
                         ) : (
                           <select value={formRole} onChange={(e) => setFormRole(e.target.value)} className="w-full px-4 py-2.5 bg-zinc-950 border border-zinc-800 rounded-xl text-sm text-white focus:outline-none">
                             <option value="user">User</option>
-                            <option value="volunteer">Volunteer</option>
+                            <option value="volunteer">Volunteer / Member</option>
                             <option value="admin">Admin</option>
                           </select>
                         )}
                       </div>
                     </div>
+                    {activeTab === "RoleManagement" && formRole === "volunteer" && (
+                      <div>
+                        <label className="block text-xs font-bold text-[#F3A61E] uppercase tracking-wider mb-1.5">
+                          NGO Role &amp; Permissions (Assigned by Admin)
+                        </label>
+                        <select
+                          value={formNgoRole}
+                          onChange={(e) => setFormNgoRole(e.target.value)}
+                          className="w-full px-4 py-2.5 bg-zinc-950 border border-emerald-500/30 rounded-xl text-sm font-bold text-[#52c47c] focus:outline-none"
+                        >
+                          {(ngoRolesList.length > 0 ? ngoRolesList : [{ id: "def", name: "Volunteer" }, { id: "cof", name: "Co-Founder" }, { id: "fnd", name: "Founder" }, { id: "crd", name: "Coordinator" }]).map((r: any) => (
+                            <option key={String(r.id)} value={r.name}>{r.name}</option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
                     <div className="grid grid-cols-2 gap-4">
                       <div>
                         <label className="block text-xs font-bold text-zinc-400 uppercase tracking-wider mb-1.5">Date of Birth (DOB)</label>
@@ -9027,6 +9362,123 @@ export default function AdminPanelPage() {
                 </button>
               </div>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Custom NGO Role Builder Modal */}
+      {showRoleBuilderModal && (
+        <div className="fixed inset-0 z-50 overflow-y-auto bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-[#141916] border border-zinc-800 text-white rounded-3xl p-6 sm:p-8 max-w-2xl w-full shadow-2xl relative max-h-[90vh] overflow-y-auto text-left">
+            <button
+              type="button"
+              onClick={() => setShowRoleBuilderModal(false)}
+              className="absolute top-5 right-5 text-zinc-400 hover:text-white cursor-pointer"
+            >
+              ✕
+            </button>
+            <h3 className="text-lg font-black text-white border-b border-zinc-800 pb-3 mb-5">
+              {editingNgoRole ? `Edit NGO Role: ${editingNgoRole.name}` : "Create Custom NGO Role & Permissions"}
+            </h3>
+
+            <form onSubmit={handleSaveNgoRole} className="space-y-4 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div>
+                  <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-wider mb-1">
+                    Role Title / Name *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    disabled={editingNgoRole?.slug === "volunteer"}
+                    value={roleFormName}
+                    onChange={(e) => setRoleFormName(e.target.value)}
+                    placeholder="e.g. Co-Founder, Treasurer, Event Lead"
+                    className="w-full px-3.5 py-2.5 bg-zinc-950 border border-zinc-800 rounded-xl text-white disabled:opacity-60 focus:outline-none focus:ring-1 focus:ring-[#52c47c]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-wider mb-1">
+                    Badge Accent Color
+                  </label>
+                  <select
+                    value={roleFormColor}
+                    onChange={(e) => setRoleFormColor(e.target.value)}
+                    className="w-full px-3.5 py-2.5 bg-zinc-950 border border-zinc-800 rounded-xl text-white focus:outline-none"
+                  >
+                    <option value="emerald">Emerald Green</option>
+                    <option value="amber">Royal Gold / Amber</option>
+                    <option value="blue">Ocean Blue</option>
+                    <option value="purple">Purple</option>
+                    <option value="zinc">Slate / Default</option>
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-wider mb-1">
+                  Role Description
+                </label>
+                <input
+                  type="text"
+                  value={roleFormDesc}
+                  onChange={(e) => setRoleFormDesc(e.target.value)}
+                  placeholder="Describe responsibilities and authority for this role..."
+                  className="w-full px-3.5 py-2.5 bg-zinc-950 border border-zinc-800 rounded-xl text-white focus:outline-none"
+                />
+              </div>
+
+              <div className="space-y-2.5 p-4 rounded-2xl bg-zinc-950 border border-zinc-800">
+                <span className="block text-[11px] font-black uppercase tracking-wider text-[#F3A61E]">
+                  Profile Functionality &amp; Module Permissions ({roleFormPermissions.length} Selected)
+                </span>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {NGO_PERMISSION_OPTIONS.map((perm) => {
+                    const checked = roleFormPermissions.includes(perm.key);
+                    return (
+                      <label
+                        key={perm.key}
+                        className={`p-3 rounded-xl border cursor-pointer flex items-start gap-2.5 transition-all ${
+                          checked
+                            ? "bg-emerald-950/45 border-[#52c47c] text-white"
+                            : "bg-zinc-900/50 border-zinc-800 text-zinc-400 hover:border-zinc-700"
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => toggleRolePermission(perm.key)}
+                          className="mt-0.5 accent-[#52c47c] cursor-pointer"
+                        />
+                        <div>
+                          <span className="font-black text-white block leading-snug">{perm.label}</span>
+                          <span className="text-[10px] text-zinc-400 leading-tight block mt-0.5">
+                            {perm.description}
+                          </span>
+                        </div>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="flex justify-end gap-2.5 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowRoleBuilderModal(false)}
+                  className="px-4 py-2.5 bg-zinc-800 hover:bg-zinc-700 text-zinc-300 font-bold rounded-xl cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingNgoRole}
+                  className="px-6 py-2.5 bg-[#1E4D2B] hover:bg-[#15381E] disabled:opacity-50 text-white font-black rounded-xl cursor-pointer shadow"
+                >
+                  {savingNgoRole ? "Saving..." : editingNgoRole ? "Update NGO Role" : "Create NGO Role"}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

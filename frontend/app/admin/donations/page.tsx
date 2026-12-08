@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
 import causesDataFallback from "@/data/causes.json";
 import { verifyServerSession } from "@/lib/session";
+import { memberHasPermission } from "@/lib/ngo-roles";
 import { exportDonationsPDF } from "@/lib/report-export";
 
 interface Donation {
@@ -141,7 +142,9 @@ export default function AdminDonations() {
     let active = true;
     verifyServerSession().then((session) => {
       if (!active) return;
-      if (session.authenticated && session.role === "admin") {
+      const fullAdmin = session.authenticated && session.role === "admin";
+      const hasDonPerm = session.authenticated && memberHasPermission(session.user, "view_donations");
+      if (fullAdmin || hasDonPerm) {
         fetchDonations();
         fetchCauses();
         fetchVolunteers();

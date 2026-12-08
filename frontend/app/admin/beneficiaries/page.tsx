@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
 import fallbackCauses from "@/data/causes.json";
 import { verifyServerSession } from "@/lib/session";
+import { memberHasPermission } from "@/lib/ngo-roles";
 import {
   exportBeneficiariesPDF,
   exportSingleBeneficiaryPDF,
@@ -229,6 +230,7 @@ export default function AdminBeneficiariesPage() {
   const router = useRouter();
   const [isAdmin, setIsAdmin] = useState(false);
   const [isVolunteer, setIsVolunteer] = useState(false);
+  const [canVerifyBeneficiaries, setCanVerifyBeneficiaries] = useState(false);
   
   // Data lists
   const [beneficiaries, setBeneficiaries] = useState<Beneficiary[]>([]);
@@ -284,9 +286,11 @@ export default function AdminBeneficiariesPage() {
       if (session.authenticated && session.role === "admin") {
         setIsAdmin(true);
         setIsVolunteer(false);
+        setCanVerifyBeneficiaries(true);
       } else if (session.authenticated && session.role === "volunteer") {
         setIsAdmin(true);
         setIsVolunteer(true);
+        setCanVerifyBeneficiaries(memberHasPermission(session.user, "verify_beneficiaries"));
       } else {
         router.push("/admin");
       }
@@ -761,8 +765,8 @@ export default function AdminBeneficiariesPage() {
     status: VerificationStatus,
     notes?: string
   ) => {
-    if (isVolunteer) {
-      alert("Only Admin can verify beneficiary records.");
+    if (!canVerifyBeneficiaries) {
+      alert("Only Admin or authorized NGO Leadership can verify beneficiary records.");
       return;
     }
 
@@ -1179,7 +1183,7 @@ export default function AdminBeneficiariesPage() {
                                     </span>
                                   )}
 
-                                  {!isVolunteer ? (
+                                  {canVerifyBeneficiaries ? (
                                     <div className="flex flex-wrap items-center gap-1 pt-0.5">
                                       {vStatus !== "Verified" && (
                                         <button
@@ -1427,7 +1431,7 @@ export default function AdminBeneficiariesPage() {
                               </p>
                             )}
 
-                            {!isVolunteer ? (
+                            {canVerifyBeneficiaries ? (
                               <div className="space-y-2 pt-1 border-t border-gray-200/60 dark:border-zinc-800">
                                 <input
                                   type="text"

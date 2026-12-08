@@ -4,6 +4,7 @@ import { useState, useEffect } from 'react';
 import { useRouter, usePathname } from "next/navigation";
 import { useCart } from "@/context/CartContext";
 import { isSessionExpired, clearAllSessions, verifyServerSession } from "@/lib/session";
+import { memberHasPermission } from "@/lib/ngo-roles";
 import navbarJSON from '@/data/navbar.json';
 
 const navItems = [
@@ -88,6 +89,7 @@ export default function Navbar() {
   const [isUserLoggedIn, setIsUserLoggedIn] = useState(false);
   const [isAdminLoggedIn, setIsAdminLoggedIn] = useState(false);
   const [isVolunteerLoggedIn, setIsVolunteerLoggedIn] = useState(false);
+  const [volunteerSessionUser, setVolunteerSessionUser] = useState<any>(null);
   const [profilePhoto, setProfilePhoto] = useState("https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150&auto=format&fit=crop&q=80");
 
   const checkSessions = () => {
@@ -119,11 +121,14 @@ export default function Navbar() {
         const sessionObj = JSON.parse(volunteerSession || "{}");
         setProfilePhoto(sessionObj.profile_photo || sessionObj.profilePhoto || "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150&auto=format&fit=crop&q=80");
         
-        // Dynamically sync updated volunteer avatar via verified /api/auth/me (never stores PII in localStorage)
+        // Dynamically sync updated volunteer avatar & assigned NGO role permissions via verified /api/auth/me
         verifyServerSession()
           .then((session) => {
-            if (session.authenticated && session.role === "volunteer" && session.user?.profile_photo) {
-              setProfilePhoto(session.user.profile_photo);
+            if (session.authenticated && session.role === "volunteer" && session.user) {
+              setVolunteerSessionUser(session.user);
+              if (session.user.profile_photo) {
+                setProfilePhoto(session.user.profile_photo);
+              }
             }
           })
           .catch(() => {});
@@ -354,12 +359,40 @@ export default function Navbar() {
                   <div className="absolute right-0 mt-2 w-48 origin-top-right rounded-xl bg-white py-1 shadow-lg ring-1 ring-black/5 focus:outline-none z-20 transition-all scale-100 opacity-100 border border-gray-100">
                     {isVolunteerLoggedIn ? (
                       <div className="py-1">
+                        {volunteerSessionUser?.ngo_role && (
+                          <div className="px-4 py-1.5 border-b border-gray-100">
+                            <p className="text-[10px] font-black text-emerald-700 uppercase tracking-wider">
+                              🛡️ Role: {volunteerSessionUser.ngo_role}
+                            </p>
+                          </div>
+                        )}
                         <a href="/volunteer/profile" onClick={() => setIsProfileDropdownOpen(false)} className="block px-4 py-2 text-sm text-zinc-800 hover:bg-gray-50 font-bold">
                           🤝 My Profile
                         </a>
                         <a href="/attendance" onClick={() => setIsProfileDropdownOpen(false)} className="block px-4 py-2 text-sm text-zinc-800 hover:bg-gray-50 font-bold">
                           📋 Member Attendance
                         </a>
+                        {(memberHasPermission(volunteerSessionUser, "manage_events") ||
+                          memberHasPermission(volunteerSessionUser, "verify_attendance")) && (
+                          <a href="/admin/events" onClick={() => setIsProfileDropdownOpen(false)} className="block px-4 py-2 text-sm text-zinc-800 hover:bg-gray-50 font-bold">
+                            📅 Manage Events &amp; Verify
+                          </a>
+                        )}
+                        {memberHasPermission(volunteerSessionUser, "manage_beneficiaries") && (
+                          <a href="/admin/beneficiaries" onClick={() => setIsProfileDropdownOpen(false)} className="block px-4 py-2 text-sm text-zinc-800 hover:bg-gray-50 font-bold">
+                            🎁 Beneficiaries
+                          </a>
+                        )}
+                        {memberHasPermission(volunteerSessionUser, "manage_id_cards") && (
+                          <a href="/admin/id-card" onClick={() => setIsProfileDropdownOpen(false)} className="block px-4 py-2 text-sm text-zinc-800 hover:bg-gray-50 font-bold">
+                            🆔 ID Card Studio
+                          </a>
+                        )}
+                        {memberHasPermission(volunteerSessionUser, "view_donations") && (
+                          <a href="/admin/donations" onClick={() => setIsProfileDropdownOpen(false)} className="block px-4 py-2 text-sm text-zinc-800 hover:bg-gray-50 font-bold">
+                            💰 Donations Ledger
+                          </a>
+                        )}
                         <div className="border-t border-gray-100 my-1"></div>
                         <button
                           onClick={handleSignOut}

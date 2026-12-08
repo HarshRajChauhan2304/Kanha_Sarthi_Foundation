@@ -141,12 +141,14 @@ export async function GET(request: Request) {
         const email = v.email.trim().toLowerCase();
         registryMap.set(email, {
           id: `volunteer-${v.id}`,
+          volunteer_id: v.id,
           name: v.name || "Volunteer",
           email: v.email,
           phone: v.phone || "",
           dob: v.dob || "",
           gender: v.gender || "",
           avatar: v.profile_photo || "",
+          ngo_role: v.ngo_role || v.id_card?.role || "Volunteer",
           created_at: v.created_at || "",
           role: "volunteer",
           has_password: Boolean(v.password)
@@ -189,7 +191,7 @@ export async function POST(request: Request) {
     }
 
     const body = await request.json();
-    const { username, email, phone, password, role, dob, gender, avatar } = body;
+    const { username, email, phone, password, role, ngo_role, dob, gender, avatar } = body;
 
     if (!username || !email || !password || !role) {
       return NextResponse.json({ success: false, error: "Username, email, password, and role are required." }, { status: 400 });
@@ -244,6 +246,7 @@ export async function POST(request: Request) {
         dob: dob || "",
         gender: gender || "",
         profile_photo: avatar || "",
+        ngo_role: ngo_role || "Volunteer",
       };
       try {
         const { data, error } = await supabaseAdmin.from('volunteer_applications').insert([payload]).select().single();
@@ -306,7 +309,7 @@ export async function PUT(request: Request) {
     }
 
     const body = await request.json();
-    const { id, username, email, phone, password, role, dob, gender, avatar } = body;
+    const { id, username, email, phone, password, role, ngo_role, dob, gender, avatar } = body;
 
     if (!id || !username || !email || !role) {
       return NextResponse.json({ success: false, error: "ID, username, email, and role are required." }, { status: 400 });
@@ -467,7 +470,7 @@ export async function PUT(request: Request) {
         } catch (e) {}
         let local = await readLocalJSON('volunteer_applications.json');
         const prevVol = local.find(v => ((cleanId && String(v.id) === cleanId) || (cleanEmail && v.email?.trim().toLowerCase() === cleanEmail)));
-        local = local.map(v => ((cleanId && String(v.id) === cleanId) || (cleanEmail && v.email?.trim().toLowerCase() === cleanEmail)) ? { ...v, name: username, email: cleanEmail, phone: phone || "", ...(hasNewPassword ? { password: updatedHash } : {}), dob: dob !== undefined ? dob : (v.dob || ""), gender: gender !== undefined ? gender : (v.gender || ""), ...(avatar !== undefined && avatar !== "" ? { profile_photo: avatar } : {}) } : v);
+        local = local.map(v => ((cleanId && String(v.id) === cleanId) || (cleanEmail && v.email?.trim().toLowerCase() === cleanEmail)) ? { ...v, name: username, email: cleanEmail, phone: phone || "", ...(hasNewPassword ? { password: updatedHash } : {}), dob: dob !== undefined ? dob : (v.dob || ""), gender: gender !== undefined ? gender : (v.gender || ""), ...(avatar !== undefined && avatar !== "" ? { profile_photo: avatar } : {}), ...(ngo_role !== undefined ? { ngo_role } : {}) } : v);
         await writeLocalJSON('volunteer_applications.json', local);
 
         // Sync updated volunteer across highlights & all stores
@@ -481,6 +484,7 @@ export async function PUT(request: Request) {
             phone: volData?.phone || phone,
             dob: volData?.dob || dob,
             gender: volData?.gender || gender,
+            role: ngo_role || volData?.ngo_role || "Volunteer",
             quote: volData?.motivation,
             image: (avatar && avatar.trim()) || volData?.profile_photo || "",
             volunteerAppId: volData?.id || cleanId,

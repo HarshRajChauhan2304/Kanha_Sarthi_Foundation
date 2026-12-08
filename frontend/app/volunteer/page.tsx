@@ -280,9 +280,14 @@ export default function VolunteerRegistrationPage() {
             </div>
           )}
 
-          <h2 className="text-2xl font-black text-[#1E4D2B] dark:text-[#52c47c] mb-8 text-left border-b border-gray-50 dark:border-zinc-800/80 pb-4">
-            Volunteer Onboarding Application
-          </h2>
+          <div className="mb-8 border-b border-gray-50 dark:border-zinc-800/80 pb-4 text-left space-y-2">
+            <h2 className="text-2xl font-black text-[#1E4D2B] dark:text-[#52c47c]">
+              NGO Member &amp; Volunteer Onboarding
+            </h2>
+            <p className="text-xs text-gray-500 dark:text-zinc-400">
+              Whether joining as a <strong className="text-gray-800 dark:text-zinc-200">Volunteer, Coordinator, Co-Founder, Founder, or Team Member</strong>, register here first — Admin will approve your profile and assign your official NGO Role &amp; Portal Access.
+            </p>
+          </div>
 
           <form onSubmit={handleSubmit} className="space-y-6 text-left">
             {/* Profile Photo Upload */}

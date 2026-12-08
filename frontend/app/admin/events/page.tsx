@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { verifyServerSession } from "@/lib/session";
+import { memberHasPermission } from "@/lib/ngo-roles";
 import {
   AssignedEventMember,
   AttendanceStatus,
@@ -60,6 +61,9 @@ const ATTENDANCE_STATUSES: AttendanceStatus[] = [
 export default function AdminEventsManagementPage() {
   const router = useRouter();
   const [authorized, setAuthorized] = useState(false);
+  const [isFullAdmin, setIsFullAdmin] = useState(false);
+  const [canManageEvents, setCanManageEvents] = useState(false);
+  const [canVerifyAttendance, setCanVerifyAttendance] = useState(false);
   const [loading, setLoading] = useState(true);
   const [toast, setToast] = useState<string | null>(null);
 
@@ -186,10 +190,16 @@ export default function AdminEventsManagementPage() {
     let active = true;
     verifyServerSession().then((session) => {
       if (!active) return;
-      if (!session.authenticated || session.role !== "admin") {
+      const fullAdmin = session.authenticated && session.role === "admin";
+      const hasEvPerm = session.authenticated && memberHasPermission(session.user, "manage_events");
+      const hasVerifyPerm = session.authenticated && memberHasPermission(session.user, "verify_attendance");
+      if (!fullAdmin && !hasEvPerm && !hasVerifyPerm) {
         router.push("/signin");
         return;
       }
+      setIsFullAdmin(fullAdmin);
+      setCanManageEvents(fullAdmin || hasEvPerm);
+      setCanVerifyAttendance(fullAdmin || hasVerifyPerm);
       setAuthorized(true);
       loadAll(false);
     });
@@ -723,10 +733,10 @@ export default function AdminEventsManagementPage() {
           </div>
           <div className="flex flex-wrap items-center gap-2.5 self-start">
             <a
-              href="/admin"
+              href={isFullAdmin ? "/admin" : "/volunteer/profile"}
               className="px-4 py-2.5 bg-zinc-800 hover:bg-zinc-700 text-white text-xs font-bold rounded-xl transition-colors"
             >
-              ← Admin Dashboard
+              {isFullAdmin ? "← Admin Dashboard" : "← My Profile Dashboard"}
             </a>
             <a
               href="/attendance"

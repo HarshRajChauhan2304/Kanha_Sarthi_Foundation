@@ -6,6 +6,7 @@ import { resilientDelete, resilientPost, resilientPut, syncMemberAcrossStores, g
 import crypto from 'crypto';
 import { hashPassword, sanitizeUser, sanitizeUsers } from '@/lib/security';
 import { requireAuth, generateAuthToken, attachAuthCookies } from '@/lib/rbac';
+import { resolveMemberAccess } from '@/lib/ngo-roles-server';
 import { logAuditEvent } from '@/lib/audit-logger';
 import { checkRateLimit, getClientIp } from '@/lib/rate-limiter';
 import { revokeSessionsForEmail } from '@/lib/session-revocation';
@@ -156,11 +157,19 @@ function calculateEndDate(startDateStr: string, durationStr: string): string {
 
   let sanitized = sanitizeUsers(applications);
   if (auth.user?.role === 'volunteer') {
-    sanitized = sanitized.filter(
-      (v: any) =>
-        String(v.id) === String(auth.user?.id) ||
-        (v.email && v.email.trim().toLowerCase() === auth.user?.email.toLowerCase())
-    );
+    const access = await resolveMemberAccess(auth.user);
+    const canViewDirectory =
+      access.hasPermission('manage_events') ||
+      access.hasPermission('manage_id_cards') ||
+      access.hasPermission('manage_volunteers') ||
+      access.hasPermission('view_donations');
+    if (!canViewDirectory) {
+      sanitized = sanitized.filter(
+        (v: any) =>
+          String(v.id) === String(auth.user?.id) ||
+          (v.email && v.email.trim().toLowerCase() === auth.user?.email.toLowerCase())
+      );
+    }
   }
 
   return NextResponse.json(sanitized);
@@ -242,15 +251,17 @@ export async function PUT(request: Request) {
 
     const clientIp = getClientIp(request);
     const body = await request.json();
-    const { id, name, email, phone, city, motivation, skills, status, password, profile_photo, gender, dob, terms_accepted, aadhar_number, aadhar_upload_url, internship_duration, certificate_url, certificate_issue_date, internship_start_date, internship_end_date, certificate_text, certificate_signature_name, certificate_signature_title, certificate_seal_text, certificate_signature_image_url, certificate_seal_image_url, id_card } = body;
+    const { id, name, email, phone, city, motivation, skills, status, password, profile_photo, gender, dob, terms_accepted, aadhar_number, aadhar_upload_url, internship_duration, certificate_url, certificate_issue_date, internship_start_date, internship_end_date, certificate_text, certificate_signature_name, certificate_signature_title, certificate_seal_text, certificate_signature_image_url, certificate_seal_image_url, id_card, ngo_role, custom_permissions } = body;
 
     if (!id || !name || !email || !phone || !city) {
       return NextResponse.json({ success: false, error: "Missing required fields" }, { status: 400 });
     }
 
-    // IDOR Protection: If caller is Volunteer, verify ownership and prevent status/certificate tampering
+    // IDOR Protection: If caller is Volunteer without privileged permissions, verify ownership
     const isVolunteer = auth.user?.role === 'volunteer';
-    if (isVolunteer) {
+    const access = await resolveMemberAccess(auth.user);
+    const canManageIdCards = access.isAdmin || access.hasPermission('manage_id_cards');
+    if (isVolunteer && !canManageIdCards) {
       const isOwner = String(auth.user?.id) === String(id) || auth.user?.email.toLowerCase() === email.toLowerCase();
       if (!isOwner) {
         logAuditEvent({
@@ -292,9 +303,11 @@ export async function PUT(request: Request) {
       updateBodyData.password = hashPassword(password.trim());
     }
 
-    // Admin-only fields
+    // Admin-only fields (plus ID Card Studio authorized leaders)
     if (!isVolunteer) {
       updateBodyData.status = status || "Pending";
+      if (ngo_role !== undefined) updateBodyData.ngo_role = ngo_role || "Volunteer";
+      if (custom_permissions !== undefined) updateBodyData.custom_permissions = custom_permissions;
       updateBodyData.certificate_url = certificate_url || "";
       updateBodyData.certificate_issue_date = certificate_issue_date || "";
       updateBodyData.internship_start_date = internship_start_date || "";
@@ -307,14 +320,17 @@ export async function PUT(request: Request) {
       updateBodyData.certificate_seal_image_url = certificate_seal_image_url || "";
       if (id_card !== undefined) {
         updateBodyData.id_card = id_card;
-      } else if (previousRecord?.id_card && profile_photo) {
+      } else if (previousRecord?.id_card && (profile_photo || ngo_role)) {
         updateBodyData.id_card = {
           ...previousRecord.id_card,
           name: name || previousRecord.id_card.name,
-          photo: profile_photo,
+          ...(profile_photo ? { photo: profile_photo } : {}),
+          ...(ngo_role ? { role: ngo_role } : {}),
           phone: phone || previousRecord.id_card.phone,
         };
       }
+    } else if (canManageIdCards && id_card !== undefined) {
+      updateBodyData.id_card = id_card;
     }
 
     const result = await resilientPut({
@@ -349,7 +365,7 @@ export async function PUT(request: Request) {
             dob: result.item.dob,
             quote: result.item.motivation,
             image: effectivePhoto,
-            role: id_card?.role || previousRecord?.id_card?.role || "Volunteer",
+            role: ngo_role || id_card?.role || previousRecord?.ngo_role || previousRecord?.id_card?.role || "Volunteer",
             volunteerAppId: result.item.id || id,
             upsertVolunteerHighlight: result.item.status === 'Approved',
           });

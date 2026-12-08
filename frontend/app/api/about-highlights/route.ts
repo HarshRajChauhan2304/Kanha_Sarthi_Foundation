@@ -98,7 +98,7 @@ export async function GET() {
     return {
       id: `app-${item.id}`,
       name: item.name,
-      role: item.id_card?.role || "Volunteer",
+      role: item.ngo_role || item.id_card?.role || "Volunteer",
       image: profile_photo || defaultAvatarUrl,
       quote: quote
     };

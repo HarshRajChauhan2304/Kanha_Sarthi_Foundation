@@ -775,6 +775,7 @@ export async function syncMemberAcrossStores(input: MemberSyncInput) {
             ...(cleanImage ? { avatar: cleanImage } : {}),
             ...(cleanEmail ? { email: cleanEmail } : {}),
             ...(input.phone && input.phone.trim() ? { phone: input.phone.trim() } : {}),
+            ...(input.role && input.role.trim() ? { role: input.role.trim() } : {}),
           };
         });
         if (membersChanged) {

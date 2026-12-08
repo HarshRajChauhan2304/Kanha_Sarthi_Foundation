@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getResilientData, saveResilientFallback } from '@/lib/db-fallback';
 import { requireAuth } from '@/lib/rbac';
+import { resolveMemberAccess } from '@/lib/ngo-roles-server';
 import { sanitizeString } from '@/lib/sanitize';
 import { logAuditEvent } from '@/lib/audit-logger';
 import { getClientIp } from '@/lib/rate-limiter';
@@ -42,8 +43,9 @@ export async function GET(request: Request) {
     const records = await getResilientData<LeaveRequestRecord[]>(LEAVE_FILE, []);
     let list = Array.isArray(records) ? [...records] : [];
 
-    const isAdmin = auth.user?.role === 'admin';
-    if (!isAdmin) {
+    const access = await resolveMemberAccess(auth.user);
+    const canViewAll = access.isAdmin || access.hasPermission('verify_attendance');
+    if (!canViewAll) {
       const selfKey = `vol-${auth.user?.id}`;
       const selfEmail = (auth.user?.email || '').toLowerCase().trim();
       list = list.filter(
@@ -184,13 +186,20 @@ export async function POST(request: Request) {
   }
 }
 
-// PATCH approve / reject leave request (Admin Only)
+// PATCH approve / reject leave request (Admin OR Leadership with 'verify_attendance')
 export async function PATCH(request: Request) {
-  const auth = await requireAuth(request, ['admin']);
+  const auth = await requireAuth(request, ['admin', 'volunteer']);
   if (!auth.authorized) {
     return NextResponse.json(
-      { success: false, error: auth.error || 'Only Admin can review leave requests' },
+      { success: false, error: auth.error || 'Authentication required' },
       { status: auth.status }
+    );
+  }
+  const access = await resolveMemberAccess(auth.user);
+  if (!access.isAdmin && !access.hasPermission('verify_attendance')) {
+    return NextResponse.json(
+      { success: false, error: 'Only Admin or authorized Leadership can review leave requests' },
+      { status: auth.status || 403 }
     );
   }
 

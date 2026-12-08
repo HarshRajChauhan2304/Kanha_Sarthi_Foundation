@@ -10,6 +10,7 @@ import {
   getResilientData,
 } from '@/lib/db-fallback';
 import { requireAuth } from '@/lib/rbac';
+import { resolveMemberAccess } from '@/lib/ngo-roles-server';
 import { logAuditEvent } from '@/lib/audit-logger';
 import { getClientIp } from '@/lib/rate-limiter';
 import { sanitizeString } from '@/lib/sanitize';
@@ -449,13 +450,20 @@ export async function PUT(request: Request) {
   }
 }
 
-// PATCH: Admin-Only Beneficiary Verification Endpoint
+// PATCH: Admin or Leadership ('verify_beneficiaries') Beneficiary Verification Endpoint
 export async function PATCH(request: Request) {
-  const auth = await requireAuth(request, ['admin']);
+  const auth = await requireAuth(request, ['admin', 'volunteer']);
   if (!auth.authorized) {
     return NextResponse.json(
-      { success: false, error: auth.error || 'Only Admin can verify beneficiaries' },
+      { success: false, error: auth.error || 'Authentication required' },
       { status: auth.status }
+    );
+  }
+  const access = await resolveMemberAccess(auth.user);
+  if (!access.isAdmin && !access.hasPermission('verify_beneficiaries')) {
+    return NextResponse.json(
+      { success: false, error: 'Only Admin or authorized Leadership can verify beneficiaries' },
+      { status: 403 }
     );
   }
 

@@ -4,14 +4,19 @@ import fs from 'fs';
 import path from 'path';
 import { resilientDelete, resilientPost, resilientPut, getFallbackPath } from '@/lib/db-fallback';
 import { requireAuth } from '@/lib/rbac';
+import { resolveMemberAccess } from '@/lib/ngo-roles-server';
 
 export const dynamic = 'force-dynamic';
 
-// GET all donations (Admin Only)
+// GET all donations (Admin OR member with 'view_donations' permission)
 export async function GET(request: Request) {
-  const auth = await requireAuth(request, ['admin']);
+  const auth = await requireAuth(request, ['admin', 'volunteer']);
   if (!auth.authorized) {
     return NextResponse.json({ success: false, error: auth.error || 'Unauthorized' }, { status: auth.status });
+  }
+  const access = await resolveMemberAccess(auth.user);
+  if (!access.isAdmin && !access.hasPermission('view_donations')) {
+    return NextResponse.json({ success: false, error: 'Forbidden: Donations view access required.' }, { status: 403 });
   }
   let donations: any[] = [];
   let useFallback = false;

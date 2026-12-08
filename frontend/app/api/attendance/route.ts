@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getResilientData, saveResilientFallback } from '@/lib/db-fallback';
 import { requireAuth } from '@/lib/rbac';
+import { resolveMemberAccess } from '@/lib/ngo-roles-server';
 import { sanitizeString } from '@/lib/sanitize';
 import { logAuditEvent } from '@/lib/audit-logger';
 import { getClientIp } from '@/lib/rate-limiter';
@@ -124,15 +125,16 @@ export async function POST(request: Request) {
       );
     }
 
-    const isAdmin = auth.user?.role === 'admin';
+    const access = await resolveMemberAccess(auth.user);
+    const canManageTeamAttendance = access.isAdmin || access.hasPermission('verify_attendance');
     const actorEmail = (auth.user?.email || '').toLowerCase();
-    const actorRole = auth.user?.role || 'volunteer';
+    const actorRole = canManageTeamAttendance ? (access.isAdmin ? 'admin' : access.ngoRole) : 'volunteer';
     const rawEntries = Array.isArray(body.entries) ? body.entries : [body];
 
-    // Security: Volunteers can ONLY mark their own attendance record (prevents tampering other members' records)
-    if (!isAdmin && rawEntries.length > 1) {
+    // Security: Members without verify_attendance can ONLY mark their own attendance record
+    if (!canManageTeamAttendance && rawEntries.length > 1) {
       return NextResponse.json(
-        { success: false, error: 'Only Admin can bulk-mark attendance for multiple members.' },
+        { success: false, error: 'Only Admin or authorized Leadership can bulk-mark attendance for multiple members.' },
         { status: 403 }
       );
     }
@@ -144,13 +146,13 @@ export async function POST(request: Request) {
     const savedEntries: EventAttendanceRecord[] = [];
 
     for (const entry of rawEntries) {
-      const memberName = isAdmin
+      const memberName = canManageTeamAttendance
         ? sanitizeString(entry.member_name || '', 120)
         : sanitizeString(auth.user?.username || entry.member_name || 'Volunteer', 120);
-      const memberEmail = isAdmin
+      const memberEmail = canManageTeamAttendance
         ? sanitizeString(entry.member_email || '', 150)
         : actorEmail;
-      const memberKey = isAdmin
+      const memberKey = canManageTeamAttendance
         ? sanitizeString(
             entry.member_key ||
               `${String(entry.member_role || 'member').toLowerCase()}-${memberName.toLowerCase()}`,
@@ -160,7 +162,7 @@ export async function POST(request: Request) {
 
       if (!memberName) continue;
 
-      if (!isAdmin) {
+      if (!canManageTeamAttendance) {
         const expectedSelfEmail = actorEmail;
         const entryEmail = String(entry.member_email || expectedSelfEmail).toLowerCase();
         const isSelfKey =
@@ -177,28 +179,27 @@ export async function POST(request: Request) {
             status: 'BLOCKED',
           });
           return NextResponse.json(
-            { success: false, error: 'Volunteers can only mark their own attendance.' },
+            { success: false, error: 'Members can only mark their own attendance.' },
             { status: 403 }
           );
         }
       }
 
       const memberRole = sanitizeString(
-        entry.member_role || (isAdmin ? 'Member' : 'Volunteer'),
+        entry.member_role || (access.isAdmin ? 'Member' : access.ngoRole || 'Volunteer'),
         60
       );
       const status = normalizeAttendanceStatus(entry.status);
       const checkInTime = sanitizeString(entry.check_in_time || '', 30);
       const remarks = sanitizeString(entry.remarks || '', 300);
 
-      // Admin-marked attendance is automatically Verified unless explicitly overridden.
-      // Member/Volunteer-marked attendance ALWAYS starts Pending until verified by Admin.
+      // Admin or verify_attendance leader attendance marks are Verified; standard members start Pending.
       let verificationStatus: AttendanceVerificationStatus = 'Pending';
       let verifiedBy = '';
       let verifiedAt = '';
       let verificationNotes = '';
 
-      if (isAdmin) {
+      if (canManageTeamAttendance && (access.isAdmin || entry.member_key !== `vol-${auth.user?.id}`)) {
         const reqVerify = normalizeVerificationStatus(entry.verification_status);
         verificationStatus = reqVerify || 'Verified';
         verifiedBy = verificationStatus !== 'Pending' ? actorEmail : '';
@@ -262,7 +263,7 @@ export async function POST(request: Request) {
     await saveResilientFallback(ATTENDANCE_FILE, list);
 
     logAuditEvent({
-      eventType: isAdmin ? 'ADMIN_OPERATION' : 'VOLUNTEER_UPDATE',
+      eventType: access.isAdmin ? 'ADMIN_OPERATION' : 'VOLUNTEER_UPDATE',
       severity: 'info',
       actorEmail: actorEmail || actorRole,
       actorRole,
@@ -284,13 +285,20 @@ export async function POST(request: Request) {
   }
 }
 
-// PATCH: Admin-Only Attendance Verification (single record ID, array of IDs, or bulk event_id/date)
+// PATCH: Admin or Leadership ('verify_attendance') Attendance Verification
 export async function PATCH(request: Request) {
-  const auth = await requireAuth(request, ['admin']);
+  const auth = await requireAuth(request, ['admin', 'volunteer']);
   if (!auth.authorized) {
     return NextResponse.json(
-      { success: false, error: auth.error || 'Only Admin can verify attendance records' },
+      { success: false, error: auth.error || 'Authentication required' },
       { status: auth.status }
+    );
+  }
+  const access = await resolveMemberAccess(auth.user);
+  if (!access.isAdmin && !access.hasPermission('verify_attendance')) {
+    return NextResponse.json(
+      { success: false, error: 'Only Admin or authorized Leadership can verify attendance records' },
+      { status: 403 }
     );
   }
 

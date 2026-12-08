@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { verifyServerSession } from "@/lib/session";
+import { memberHasPermission } from "@/lib/ngo-roles";
 import { exportVolunteerIdCardPDF } from "@/lib/report-export";
 import VolunteerIdCard, { VolunteerIdCardData } from "@/components/VolunteerIdCard";
 
@@ -38,6 +39,7 @@ const ROLE_PRESETS = [
 export default function AdminIdCardGeneratorPage() {
   const router = useRouter();
   const [authorized, setAuthorized] = useState(false);
+  const [isFullAdmin, setIsFullAdmin] = useState(false);
   const [loading, setLoading] = useState(true);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
@@ -86,10 +88,13 @@ export default function AdminIdCardGeneratorPage() {
     let active = true;
     verifyServerSession().then(async (session) => {
       if (!active) return;
-      if (!session.authenticated || session.role !== "admin") {
+      const fullAdmin = session.authenticated && session.role === "admin";
+      const hasIdPerm = session.authenticated && memberHasPermission(session.user, "manage_id_cards");
+      if (!fullAdmin && !hasIdPerm) {
         router.push("/signin");
         return;
       }
+      setIsFullAdmin(fullAdmin);
       setAuthorized(true);
 
       const adminUser = session.user;
@@ -414,10 +419,10 @@ export default function AdminIdCardGeneratorPage() {
           </div>
           <div className="flex flex-wrap items-center gap-2.5 self-start">
             <a
-              href="/admin"
+              href={isFullAdmin ? "/admin" : "/volunteer/profile"}
               className="px-4 py-2.5 bg-zinc-800 hover:bg-zinc-700 text-white text-xs font-bold rounded-xl transition-colors"
             >
-              ← Back to Admin Dashboard
+              {isFullAdmin ? "← Back to Admin Dashboard" : "← Back to My Profile"}
             </a>
           </div>
         </div>

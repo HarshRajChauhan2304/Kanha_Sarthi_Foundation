@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState } from "react";
 import { verifyServerSession } from "@/lib/session";
+import { memberHasPermission } from "@/lib/ngo-roles";
 import {
   AssignedEventMember,
   AttendanceStatus,
@@ -171,6 +172,8 @@ export default function MemberAttendancePage() {
       )
     : [];
 
+  const canVerifyTeam = userRole === "admin" || memberHasPermission(sessionUser, "verify_attendance");
+  const canManageEvs = userRole === "admin" || memberHasPermission(sessionUser, "manage_events");
   const selfKey = sessionUser ? `vol-${sessionUser.id}` : "";
   const isMemberAssignedToEvent = (ev: FoundationEvent): AssignedEventMember | undefined => {
     if (!sessionUser) return undefined;
@@ -191,6 +194,7 @@ export default function MemberAttendancePage() {
   const matchedMemberInSelected = selectedEvent ? isMemberAssignedToEvent(selectedEvent) : undefined;
   const resolvedMemberRole =
     matchedMemberInSelected?.role ||
+    sessionUser?.ngo_role ||
     sessionUser?.id_card?.role ||
     (sessionUser?.role && sessionUser.role !== "volunteer" && sessionUser.role !== "admin"
       ? sessionUser.role
@@ -258,7 +262,7 @@ export default function MemberAttendancePage() {
     recordId: number,
     verificationStatus: AttendanceVerificationStatus
   ) => {
-    if (userRole !== "admin") return;
+    if (!canVerifyTeam) return;
     setVerifyingId(recordId);
     try {
       const res = await fetch("/api/attendance", {
@@ -348,7 +352,7 @@ export default function MemberAttendancePage() {
     member: AssignedEventMember,
     status: AttendanceStatus
   ) => {
-    if (!selectedEvent || !selectedDate || userRole !== "admin") return;
+    if (!selectedEvent || !selectedDate || !canVerifyTeam) return;
     setMarkingKey(member.member_key);
     try {
       const nowTime = new Date().toLocaleTimeString("en-IN", {
@@ -473,7 +477,7 @@ export default function MemberAttendancePage() {
                 Member Attendance Module
               </span>
               <span className="px-3 py-1 bg-blue-500/15 text-blue-300 border border-blue-500/30 text-[10px] font-black uppercase rounded-full">
-                Role: {userRole === "admin" ? "Admin / Founder / Co-Founder" : "Volunteer"}
+                Role: {userRole === "admin" ? "Admin / Founder / Co-Founder" : (sessionUser?.ngo_role || "Volunteer")}
               </span>
             </div>
             <h1 className="text-2xl sm:text-3xl font-black text-white mt-2">
@@ -485,19 +489,20 @@ export default function MemberAttendancePage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5 self-start">
-            {userRole === "admin" ? (
+            {(userRole === "admin" || canManageEvs || canVerifyTeam) && (
               <a
                 href="/admin/events"
                 className="px-4 py-2.5 bg-[#F3A61E] hover:bg-[#d68f12] text-black text-xs font-black rounded-xl shadow"
               >
                 ⚙️ Manage Events &amp; Reports
               </a>
-            ) : (
+            )}
+            {userRole !== "admin" && (
               <a
                 href="/volunteer/profile"
                 className="px-4 py-2.5 bg-zinc-800 hover:bg-zinc-700 text-white text-xs font-bold rounded-xl"
               >
-                ← Volunteer Dashboard
+                ← My Profile Dashboard
               </a>
             )}
           </div>
@@ -896,7 +901,7 @@ export default function MemberAttendancePage() {
                               </div>
                             </div>
 
-                            {userRole === "admin" && (
+                            {canVerifyTeam && (
                               <div className="flex flex-col items-start sm:items-end gap-1.5 shrink-0">
                                 <div className="flex flex-wrap gap-1.5">
                                   {STATUS_OPTIONS.map((st) => (
@@ -943,8 +948,8 @@ export default function MemberAttendancePage() {
                     </div>
                   )}
 
-                  {/* Admin Quick Add Founder / Co-Founder / Volunteer Attendance */}
-                  {userRole === "admin" && (
+                  {/* Admin / Authorized Leadership Quick Add Founder / Co-Founder / Volunteer Attendance */}
+                  {canVerifyTeam && (
                     <form
                       onSubmit={handleAdminAddMemberMark}
                       className="pt-3 border-t border-zinc-800 grid grid-cols-1 sm:grid-cols-5 gap-2 text-xs"
