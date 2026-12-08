@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { supabase, supabaseAdmin } from '@/lib/supabase';
 import fs from 'fs';
 import path from 'path';
-import { getFallbackPath } from '@/lib/db-fallback';
+import { getFallbackPath, syncMemberAcrossStores } from '@/lib/db-fallback';
 import { hashPassword, verifyPassword, isPasswordHashed, sanitizeUser } from '@/lib/security';
 import { isAuthLocked, recordFailedAuth, clearFailedAuth, getClientIp } from '@/lib/rate-limiter';
 import { generateAdminToken, verifyAdminAuth } from '@/lib/admin-auth';
@@ -380,6 +380,7 @@ export async function POST(request: Request) {
       }
 
       // 2. Update locally
+      const prevAdmin = localUsers.find((u: any) => u.email?.trim().toLowerCase() === cleanCurrentEmail);
       const updatedLocalUsers = localUsers.map((u: any) => {
         if (u.email?.trim().toLowerCase() === cleanCurrentEmail) {
           return {
@@ -398,6 +399,15 @@ export async function POST(request: Request) {
 
       const finalEmail = (newEmail ? sanitizeString(newEmail, 100).toLowerCase() : cleanCurrentEmail);
       const finalAdmin = updatedAdmin || updatedLocalUsers.find((u: any) => u.email?.trim().toLowerCase() === finalEmail);
+
+      await syncMemberAcrossStores({
+        previousName: prevAdmin?.username,
+        name: finalAdmin?.username || newUsername,
+        previousEmail: cleanCurrentEmail,
+        email: finalEmail,
+        phone: finalAdmin?.phone || newPhone,
+        image: newAvatar || finalAdmin?.avatar || "",
+      });
 
       // Invalidate all older sessions if password or email changed
       if (passwordChanged || finalEmail !== cleanCurrentEmail) {

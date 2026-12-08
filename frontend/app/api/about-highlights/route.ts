@@ -1,6 +1,13 @@
 import { NextResponse } from 'next/server';
 import { supabase } from '@/lib/supabase';
-import { getResilientData, resilientDelete, resilientPost, resilientPut, saveResilientFallback } from '@/lib/db-fallback';
+import {
+  getResilientData,
+  resilientDelete,
+  resilientPost,
+  resilientPut,
+  saveResilientFallback,
+  syncMemberAcrossStores,
+} from '@/lib/db-fallback';
 import { requireAuth } from '@/lib/rbac';
 
 export const dynamic = 'force-dynamic';
@@ -53,10 +60,30 @@ export async function GET() {
     volunteers = fallbackVols;
   }
 
-  // Resolve approved applications (from Supabase or local fallback)
-  const approvedApps = dbApps.length > 0 ? dbApps : localApps.filter((a: any) => a.status === 'Approved');
+  // Merge Supabase approved apps with resilient localApps so updates in either source are preserved
+  const localApproved = Array.isArray(localApps) ? localApps.filter((a: any) => a.status === 'Approved') : [];
+  const mergedApprovedMap = new Map<string, any>();
+  dbApps.forEach((item: any) => {
+    mergedApprovedMap.set(String(item.id), item);
+  });
+  localApproved.forEach((item: any) => {
+    const key = String(item.id);
+    const existing = mergedApprovedMap.get(key);
+    if (existing) {
+      mergedApprovedMap.set(key, {
+        ...existing,
+        ...item,
+        profile_photo: item.profile_photo || existing.profile_photo || "",
+        motivation: item.motivation || existing.motivation || "",
+      });
+    } else {
+      mergedApprovedMap.set(key, item);
+    }
+  });
+  const approvedApps = Array.from(mergedApprovedMap.values());
 
   // Map approved applications to volunteer highlight format
+  const defaultAvatarUrl = "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150&auto=format&fit=crop&q=80";
   const appVolunteers = approvedApps.map((item: any) => {
     let quote = item.motivation || "Proud to be a volunteer at Kanha Sarthi Foundation!";
     let profile_photo = item.profile_photo || "";
@@ -71,20 +98,29 @@ export async function GET() {
     return {
       id: `app-${item.id}`,
       name: item.name,
-      role: "Volunteer",
-      image: profile_photo || "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150&auto=format&fit=crop&q=80",
+      role: item.id_card?.role || "Volunteer",
+      image: profile_photo || defaultAvatarUrl,
       quote: quote
     };
   });
 
-  // Merge lists to avoid duplicates (case-insensitive check by name)
+  // Merge lists to avoid duplicates (case-insensitive check by name) while upgrading placeholder avatars
   const mergedVolunteers = [...volunteers];
   appVolunteers.forEach((appVol: any) => {
-    const exists = mergedVolunteers.some(
+    const existingIdx = mergedVolunteers.findIndex(
       (v: any) => v.name && v.name.trim().toLowerCase() === appVol.name.trim().toLowerCase()
     );
-    if (!exists) {
+    if (existingIdx === -1) {
       mergedVolunteers.push(appVol);
+    } else if (
+      appVol.image &&
+      appVol.image !== defaultAvatarUrl &&
+      (!mergedVolunteers[existingIdx].image || mergedVolunteers[existingIdx].image.includes('unsplash.com'))
+    ) {
+      mergedVolunteers[existingIdx] = {
+        ...mergedVolunteers[existingIdx],
+        image: appVol.image,
+      };
     }
   });
 
@@ -141,6 +177,14 @@ export async function POST(request: Request) {
       bodyData: { name, role, image, quote }
     });
 
+    await syncMemberAcrossStores({
+      name,
+      role,
+      image,
+      quote,
+      highlightType: type,
+    });
+
     return NextResponse.json(result);
   } catch (error: any) {
     return NextResponse.json({ success: false, error: error.message }, { status: 500 });
@@ -180,12 +224,51 @@ export async function PUT(request: Request) {
       return NextResponse.json({ success: true, message: "Order updated successfully", [type]: items });
     }
 
-    const result = await resilientPut({
-      table: type,
-      idOrKey: id,
-      fallbackFile: 'about_highlights.json',
-      bodyData: { name, role, image, quote }
-    });
+    const idStr = String(id || '');
+    const parsedData: any = await getResilientData('about_highlights.json', { directors: [], volunteers: [] });
+    const targetList: any[] = Array.isArray(parsedData?.[type]) ? parsedData[type] : [];
+    const existingItem = targetList.find((item: any) => String(item.id) === idStr);
+    const previousName = existingItem?.name || "";
+
+    let result: any;
+    let volunteerAppId: string | undefined;
+
+    if (idStr.startsWith('app-')) {
+      volunteerAppId = idStr.replace('app-', '');
+      const localApps = await getResilientData<any[]>('volunteer_applications.json', []);
+      const appMatch = Array.isArray(localApps)
+        ? localApps.find((a) => String(a.id) === volunteerAppId)
+        : null;
+      const appPrevName = appMatch?.name || previousName;
+
+      await syncMemberAcrossStores({
+        previousName: appPrevName,
+        name,
+        role,
+        image,
+        quote,
+        volunteerAppId,
+        highlightType: type,
+        upsertVolunteerHighlight: type === 'volunteers',
+      });
+      result = { success: true, item: { id: idStr, name, role, image, quote } };
+    } else {
+      result = await resilientPut({
+        table: type,
+        idOrKey: id,
+        fallbackFile: 'about_highlights.json',
+        bodyData: { name, role, image, quote }
+      });
+
+      await syncMemberAcrossStores({
+        previousName,
+        name,
+        role,
+        image,
+        quote,
+        highlightType: type,
+      });
+    }
 
     return NextResponse.json(result);
   } catch (error: any) {

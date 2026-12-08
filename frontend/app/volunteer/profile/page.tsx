@@ -54,8 +54,10 @@ const AVAILABLE_SKILLS = [
 
 export default function VolunteerProfilePage() {
   const router = useRouter();
+  const [checkingAuth, setCheckingAuth] = useState(true);
   const [isLoggedIn, setIsLoggedIn] = useState(false);
   const [volunteer, setVolunteer] = useState<Volunteer | null>(null);
+  const [dismissedApprovedBanner, setDismissedApprovedBanner] = useState(false);
   const [showBirthdayModal, setShowBirthdayModal] = useState(false);
   const [isBirthdayToday, setIsBirthdayToday] = useState(false);
 
@@ -360,21 +362,32 @@ export default function VolunteerProfilePage() {
       return;
     }
     let active = true;
-    verifyServerSession().then((session) => {
-      if (!active) return;
-      if (session.authenticated && session.role === "volunteer" && session.user) {
-        const vol = session.user;
-        setVolunteer(vol);
-        setIsLoggedIn(true);
-        fetchTasks(vol.id, vol.email);
-        fetchVolunteerDonations(vol.email, vol.phone, vol.name);
-        fetchEventsAndLeaves(vol);
-      } else {
-        setIsLoggedIn(false);
-        setVolunteer(null);
-      }
-    });
-    return () => { active = false; };
+    verifyServerSession()
+      .then((session) => {
+        if (!active) return;
+        if (session.authenticated && session.role === "volunteer" && session.user) {
+          const vol = session.user;
+          setVolunteer(vol);
+          setIsLoggedIn(true);
+          try {
+            if (localStorage.getItem(`dismissed_approved_wa_${vol.id}`) === "true") {
+              setDismissedApprovedBanner(true);
+            }
+          } catch {}
+          fetchTasks(vol.id, vol.email);
+          fetchVolunteerDonations(vol.email, vol.phone, vol.name);
+          fetchEventsAndLeaves(vol);
+        } else {
+          setIsLoggedIn(false);
+          setVolunteer(null);
+        }
+      })
+      .finally(() => {
+        if (active) setCheckingAuth(false);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   // Check DOB for Birthday Popup Modal
@@ -571,8 +584,15 @@ export default function VolunteerProfilePage() {
         <div className="absolute bottom-[15%] right-[5%] w-[420px] h-[420px] rounded-full bg-[#F3A61E]/5 blur-[120px] animate-pulse duration-[10000ms]" />
       </div>
 
-      {/* Login Portal Interface */}
-      {!isLoggedIn ? (
+      {/* Session Check Gate (prevents Volunteer Login form from flashing for logged-in volunteers) */}
+      {checkingAuth ? (
+        <div className="w-full max-w-md py-24 flex flex-col items-center justify-center text-center gap-3 relative z-10">
+          <div className="h-10 w-10 rounded-full border-4 border-[#1E4D2B] border-t-[#52c47c] animate-spin" />
+          <p className="text-xs font-bold uppercase tracking-widest text-zinc-400">
+            Loading Volunteer Dashboard...
+          </p>
+        </div>
+      ) : !isLoggedIn ? (
         <motion.div
           initial={{ opacity: 0, y: 15, scale: 0.98 }}
           animate={{ opacity: 1, y: 0, scale: 1 }}
@@ -605,6 +625,8 @@ export default function VolunteerProfilePage() {
                 </span>
                 <input
                   type="email"
+                  name="email"
+                  autoComplete="email"
                   required
                   value={emailInput}
                   onChange={(e) => setEmailInput(e.target.value)}
@@ -623,7 +645,9 @@ export default function VolunteerProfilePage() {
                   </svg>
                 </span>
                 <input
-                  type="text"
+                  type="tel"
+                  name="phone"
+                  autoComplete="tel"
                   required
                   value={phoneInput}
                   onChange={(e) => setPhoneInput(e.target.value)}
@@ -643,6 +667,8 @@ export default function VolunteerProfilePage() {
                 </span>
                 <input
                   type="password"
+                  name="password"
+                  autoComplete="current-password"
                   required
                   value={passwordInput}
                   onChange={(e) => setPasswordInput(e.target.value)}
@@ -751,24 +777,39 @@ export default function VolunteerProfilePage() {
             </button>
           </div>
 
-          {volunteer?.status === "Approved" && (
+          {volunteer?.status === "Approved" && !dismissedApprovedBanner && (
             <div className="mb-6 p-4 rounded-2xl bg-emerald-950/30 border border-emerald-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <p className="text-xs font-black text-[#52c47c] uppercase tracking-wider">
                   ✅ Volunteer Application Approved
                 </p>
                 <p className="text-xs text-zinc-300 mt-0.5">
-                  Onboarding & task coordination ke liye Official WhatsApp (+91 8287765159) par message karein.
+                  Onboarding &amp; task coordination ke liye Official WhatsApp (+91 8287765159) par message karein.
                 </p>
               </div>
-              <a
-                href={`https://wa.me/918287765159?text=${encodeURIComponent(`Namaste Kanha Sarthi Foundation! 🙏\n\nMera Volunteer Application approve ho gaya hai.\nName: ${volunteer?.name || ''}\nPhone: ${volunteer?.phone || ''}\nCity: ${volunteer?.city || ''}\n\nPlease share further onboarding details.`)}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="px-4 py-2.5 bg-[#1E4D2B] hover:bg-[#15381E] text-white text-xs font-black rounded-xl shadow transition-all shrink-0 text-center"
-              >
-                💬 Message on WhatsApp
-              </a>
+              <div className="flex items-center gap-2 shrink-0">
+                <a
+                  href={`https://wa.me/918287765159?text=${encodeURIComponent(`Namaste Kanha Sarthi Foundation! 🙏\n\nMera Volunteer Application approve ho gaya hai.\nName: ${volunteer?.name || ''}\nPhone: ${volunteer?.phone || ''}\nCity: ${volunteer?.city || ''}\n\nPlease share further onboarding details.`)}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="px-4 py-2.5 bg-[#1E4D2B] hover:bg-[#15381E] text-white text-xs font-black rounded-xl shadow transition-all text-center"
+                >
+                  💬 Message on WhatsApp
+                </a>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDismissedApprovedBanner(true);
+                    try {
+                      if (volunteer?.id) localStorage.setItem(`dismissed_approved_wa_${volunteer.id}`, "true");
+                    } catch {}
+                  }}
+                  className="px-2.5 py-2.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-zinc-400 hover:text-white text-xs font-bold cursor-pointer border border-zinc-800"
+                  title="Dismiss"
+                >
+                  ✕
+                </button>
+              </div>
             </div>
           )}
 

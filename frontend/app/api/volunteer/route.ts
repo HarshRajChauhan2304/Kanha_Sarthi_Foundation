@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabase';
 import fs from 'fs';
 import path from 'path';
-import { resilientDelete, resilientPost, resilientPut, syncVolunteerToHighlights, getFallbackPath } from '@/lib/db-fallback';
+import { resilientDelete, resilientPost, resilientPut, syncMemberAcrossStores, getFallbackPath, getResilientData } from '@/lib/db-fallback';
 import crypto from 'crypto';
 import { hashPassword, sanitizeUser, sanitizeUsers } from '@/lib/security';
 import { requireAuth, generateAuthToken, attachAuthCookies } from '@/lib/rbac';
@@ -266,6 +266,11 @@ export async function PUT(request: Request) {
       }
     }
 
+    const existingApps = await getResilientData<any[]>('volunteer_applications.json', []);
+    const previousRecord = Array.isArray(existingApps)
+      ? existingApps.find((v) => String(v.id) === String(id))
+      : null;
+
     // Prepare update payload: Volunteers CANNOT self-approve or issue certificates
     const updateBodyData: any = {
       name,
@@ -302,6 +307,13 @@ export async function PUT(request: Request) {
       updateBodyData.certificate_seal_image_url = certificate_seal_image_url || "";
       if (id_card !== undefined) {
         updateBodyData.id_card = id_card;
+      } else if (previousRecord?.id_card && profile_photo) {
+        updateBodyData.id_card = {
+          ...previousRecord.id_card,
+          name: name || previousRecord.id_card.name,
+          photo: profile_photo,
+          phone: phone || previousRecord.id_card.phone,
+        };
       }
     }
 
@@ -323,16 +335,26 @@ export async function PUT(request: Request) {
     });
 
     if (result.success && result.item) {
-      if (result.item.status === 'Approved') {
+      const effectivePhoto = (id_card?.photo || result.item.profile_photo || profile_photo || "").trim();
+      if (!isVolunteer || result.item.status === 'Approved') {
         try {
-          await syncVolunteerToHighlights({
+          await syncMemberAcrossStores({
+            previousName: previousRecord?.name,
             name: result.item.name,
-            motivation: result.item.motivation,
-            profile_photo: result.item.profile_photo,
-            gender: result.item.gender
+            previousEmail: previousRecord?.email,
+            email: result.item.email,
+            phone: result.item.phone,
+            city: result.item.city,
+            gender: result.item.gender,
+            dob: result.item.dob,
+            quote: result.item.motivation,
+            image: effectivePhoto,
+            role: id_card?.role || previousRecord?.id_card?.role || "Volunteer",
+            volunteerAppId: result.item.id || id,
+            upsertVolunteerHighlight: result.item.status === 'Approved',
           });
         } catch (e) {
-          console.warn("Sync to highlights failed in volunteer update route:", e);
+          console.warn("Sync across stores failed in volunteer update route:", e);
         }
       }
 

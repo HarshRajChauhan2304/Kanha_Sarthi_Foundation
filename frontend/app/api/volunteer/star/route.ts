@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { supabase, supabaseAdmin } from '@/lib/supabase';
 import fs from 'fs';
 import path from 'path';
-import { getFallbackPath } from '@/lib/db-fallback';
+import { getFallbackPath, syncMemberAcrossStores } from '@/lib/db-fallback';
 import { requireAuth } from '@/lib/rbac';
 
 const getLocalStarVolunteers = (): any[] => {
@@ -269,6 +269,15 @@ export async function POST(request: Request) {
     local.push(newStar);
     saveLocalStarVolunteers(local);
 
+    await syncMemberAcrossStores({
+      name,
+      email,
+      phone,
+      image: profile_photo || "",
+      gender,
+      volunteerAppId: volunteer_id || undefined,
+    });
+
     // 2. Save to Supabase
     try {
       const { data, error } = await supabaseAdmin
@@ -312,6 +321,7 @@ export async function PUT(request: Request) {
     // 1. Update locally
     const local = getLocalStarVolunteers();
     const idx = local.findIndex(s => s.id === numericId);
+    const prevStar = idx !== -1 ? local[idx] : null;
     let updatedStar = null;
 
     if (idx !== -1) {
@@ -331,6 +341,17 @@ export async function PUT(request: Request) {
       updatedStar = local[idx];
       saveLocalStarVolunteers(local);
     }
+
+    await syncMemberAcrossStores({
+      previousName: prevStar?.name,
+      name: name || prevStar?.name,
+      previousEmail: prevStar?.email,
+      email: email !== undefined ? email : prevStar?.email,
+      phone: phone !== undefined ? phone : prevStar?.phone,
+      image: profile_photo || "",
+      gender: gender || prevStar?.gender,
+      volunteerAppId: volunteer_id || prevStar?.volunteer_id || undefined,
+    });
 
     // 2. Update in Supabase
     try {

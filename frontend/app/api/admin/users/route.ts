@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { supabase, supabaseAdmin } from '@/lib/supabase';
 import fs from 'fs';
 import path from 'path';
-import { getResilientData, saveResilientFallback, syncVolunteerToHighlights } from '@/lib/db-fallback';
+import { getResilientData, saveResilientFallback, syncMemberAcrossStores } from '@/lib/db-fallback';
 import crypto from 'crypto';
 import { hashPassword } from '@/lib/security';
 import { verifyAdminAuth } from '@/lib/admin-auth';
@@ -165,6 +165,7 @@ export async function GET(request: Request) {
           phone: a.phone || "",
           dob: a.dob || "",
           gender: a.gender || "",
+          avatar: a.avatar || "",
           role: "admin",
           has_password: Boolean(a.password)
         });
@@ -218,7 +219,7 @@ export async function POST(request: Request) {
 
     // 2. Insert into the target role
     if (targetRole === "admin") {
-      const payload = { username, email: cleanEmail, phone: phone || "", password: hashedPassword, dob: dob || "", gender: gender || "" };
+      const payload = { username, email: cleanEmail, phone: phone || "", password: hashedPassword, dob: dob || "", gender: gender || "", avatar: avatar || "" };
       try {
         const { data, error } = await supabaseAdmin.from('admin_users').insert([{ username, email: cleanEmail, phone: phone || "", password: hashedPassword }]).select().single();
         if (!error && data) {
@@ -241,7 +242,8 @@ export async function POST(request: Request) {
         status: "Approved",
         password: hashedPassword,
         dob: dob || "",
-        gender: gender || ""
+        gender: gender || "",
+        profile_photo: avatar || "",
       };
       try {
         const { data, error } = await supabaseAdmin.from('volunteer_applications').insert([payload]).select().single();
@@ -280,6 +282,16 @@ export async function POST(request: Request) {
     await writeLocalJSON('volunteer_applications.json', localVols);
     await writeLocalJSON('users.json', localUsers);
 
+    await syncMemberAcrossStores({
+      name: username,
+      email: cleanEmail,
+      phone,
+      dob,
+      gender,
+      image: avatar || "",
+      upsertVolunteerHighlight: targetRole === "volunteer",
+    });
+
     return NextResponse.json({ success: true, id: `${targetRole}-${newId}` });
   } catch (error: any) {
     return NextResponse.json({ success: false, error: error.message }, { status: 500 });
@@ -296,8 +308,8 @@ export async function PUT(request: Request) {
     const body = await request.json();
     const { id, username, email, phone, password, role, dob, gender, avatar } = body;
 
-    if (!id || !username || !email || !password || !role) {
-      return NextResponse.json({ success: false, error: "ID, username, email, password, and role are required." }, { status: 400 });
+    if (!id || !username || !email || !role) {
+      return NextResponse.json({ success: false, error: "ID, username, email, and role are required." }, { status: 400 });
     }
 
     const cleanEmail = email.trim().toLowerCase();
@@ -354,7 +366,7 @@ export async function PUT(request: Request) {
       const hashedPassword = hasNewPassword ? hashPassword(password.trim()) : hashPassword(crypto.randomBytes(24).toString('hex'));
 
       if (targetRole === "admin") {
-        const payload = { username, email: cleanEmail, phone: phone || "", password: hashedPassword, dob: dob || "", gender: gender || "" };
+        const payload = { username, email: cleanEmail, phone: phone || "", password: hashedPassword, dob: dob || "", gender: gender || "", avatar: avatar || "" };
         try {
           const { data } = await supabaseAdmin.from('admin_users').insert([{ username, email: cleanEmail, phone: phone || "", password: hashedPassword }]).select().single();
           if (data) { dbSuccess = true; newId = data.id; }
@@ -362,6 +374,14 @@ export async function PUT(request: Request) {
         const local = await readLocalJSON('admin_users.json');
         local.push({ id: newId, ...payload });
         await writeLocalJSON('admin_users.json', local);
+        await syncMemberAcrossStores({
+          name: username,
+          email: cleanEmail,
+          phone,
+          dob,
+          gender,
+          image: avatar || "",
+        });
       } else if (targetRole === "volunteer") {
         const payload = {
           name: username,
@@ -373,7 +393,8 @@ export async function PUT(request: Request) {
           status: "Approved",
           password: hashedPassword,
           dob: dob || "",
-          gender: gender || ""
+          gender: gender || "",
+          profile_photo: avatar || "",
         };
         try {
           const { data } = await supabaseAdmin.from('volunteer_applications').insert([payload]).select().single();
@@ -383,16 +404,19 @@ export async function PUT(request: Request) {
         local.push({ id: newId, ...payload });
         await writeLocalJSON('volunteer_applications.json', local);
 
-        // Sync created volunteer to about highlights page
+        // Sync created volunteer to highlights & all stores
         try {
-          await syncVolunteerToHighlights({
+          await syncMemberAcrossStores({
             name: payload.name,
-            motivation: payload.motivation,
-            profile_photo: "",
-            gender: ""
+            email: cleanEmail,
+            phone: payload.phone,
+            dob: payload.dob,
+            gender: payload.gender,
+            image: avatar || "",
+            upsertVolunteerHighlight: true,
           });
         } catch (e) {
-          console.warn("Sync to highlights failed in admin users POST route:", e);
+          console.warn("Sync across stores failed in admin users POST route:", e);
         }
       } else {
         const payload = { username, email: cleanEmail, phone: phone || "", password: hashedPassword, dob: dob || "", gender: gender || "" };
@@ -421,32 +445,49 @@ export async function PUT(request: Request) {
           await supabaseAdmin.from('admin_users').update(adminUpdate).eq('email', cleanEmail);
         } catch (e) {}
         let local = await readLocalJSON('admin_users.json');
-        local = local.map(a => ((cleanId && String(a.id) === cleanId) || (cleanEmail && a.email?.trim().toLowerCase() === cleanEmail)) ? { ...a, username, email: cleanEmail, phone: phone || "", ...(hasNewPassword ? { password: updatedHash } : {}), dob: dob !== undefined ? dob : (a.dob || ""), gender: gender !== undefined ? gender : (a.gender || "") } : a);
+        const prevAdmin = local.find(a => ((cleanId && String(a.id) === cleanId) || (cleanEmail && a.email?.trim().toLowerCase() === cleanEmail)));
+        local = local.map(a => ((cleanId && String(a.id) === cleanId) || (cleanEmail && a.email?.trim().toLowerCase() === cleanEmail)) ? { ...a, username, email: cleanEmail, phone: phone || "", ...(hasNewPassword ? { password: updatedHash } : {}), dob: dob !== undefined ? dob : (a.dob || ""), gender: gender !== undefined ? gender : (a.gender || ""), ...(avatar !== undefined && avatar !== "" ? { avatar } : {}) } : a);
         await writeLocalJSON('admin_users.json', local);
+        await syncMemberAcrossStores({
+          previousName: prevAdmin?.username,
+          name: username,
+          previousEmail: prevAdmin?.email,
+          email: cleanEmail,
+          phone,
+          dob,
+          gender,
+          image: avatar || prevAdmin?.avatar || "",
+        });
       } else if (targetRole === "volunteer") {
-        const volUpdate: any = { name: username, email: cleanEmail, phone: phone || "", dob: dob || "", gender: gender || "" };
+        const volUpdate: any = { name: username, email: cleanEmail, phone: phone || "", dob: dob || "", gender: gender || "", ...(avatar ? { profile_photo: avatar } : {}) };
         if (hasNewPassword) volUpdate.password = updatedHash;
         try {
           await supabaseAdmin.from('volunteer_applications').update(volUpdate).eq('id', cleanId);
           await supabaseAdmin.from('volunteer_applications').update(volUpdate).eq('email', cleanEmail);
         } catch (e) {}
         let local = await readLocalJSON('volunteer_applications.json');
-        local = local.map(v => ((cleanId && String(v.id) === cleanId) || (cleanEmail && v.email?.trim().toLowerCase() === cleanEmail)) ? { ...v, name: username, email: cleanEmail, phone: phone || "", ...(hasNewPassword ? { password: updatedHash } : {}), dob: dob !== undefined ? dob : (v.dob || ""), gender: gender !== undefined ? gender : (v.gender || "") } : v);
+        const prevVol = local.find(v => ((cleanId && String(v.id) === cleanId) || (cleanEmail && v.email?.trim().toLowerCase() === cleanEmail)));
+        local = local.map(v => ((cleanId && String(v.id) === cleanId) || (cleanEmail && v.email?.trim().toLowerCase() === cleanEmail)) ? { ...v, name: username, email: cleanEmail, phone: phone || "", ...(hasNewPassword ? { password: updatedHash } : {}), dob: dob !== undefined ? dob : (v.dob || ""), gender: gender !== undefined ? gender : (v.gender || ""), ...(avatar !== undefined && avatar !== "" ? { profile_photo: avatar } : {}) } : v);
         await writeLocalJSON('volunteer_applications.json', local);
 
-        // Sync updated volunteer to about highlights page
+        // Sync updated volunteer across highlights & all stores
         try {
           const volData = local.find(v => ((cleanId && String(v.id) === cleanId) || (cleanEmail && v.email?.trim().toLowerCase() === cleanEmail)));
-          if (volData) {
-            await syncVolunteerToHighlights({
-              name: volData.name,
-              motivation: volData.motivation,
-              profile_photo: volData.profile_photo,
-              gender: volData.gender
-            });
-          }
+          await syncMemberAcrossStores({
+            previousName: prevVol?.name,
+            name: volData?.name || username,
+            previousEmail: prevVol?.email,
+            email: cleanEmail,
+            phone: volData?.phone || phone,
+            dob: volData?.dob || dob,
+            gender: volData?.gender || gender,
+            quote: volData?.motivation,
+            image: (avatar && avatar.trim()) || volData?.profile_photo || "",
+            volunteerAppId: volData?.id || cleanId,
+            upsertVolunteerHighlight: true,
+          });
         } catch (e) {
-          console.warn("Sync to highlights failed in admin users PUT route:", e);
+          console.warn("Sync across stores failed in admin users PUT route:", e);
         }
       } else {
         const userUpdate: any = { username, email: cleanEmail, phone: phone || "", dob: dob || "", gender: gender || "", avatar: avatar !== undefined ? avatar : "" };
@@ -460,6 +501,7 @@ export async function PUT(request: Request) {
           await supabaseAdmin.from('users').update(userUpdate).eq('email', cleanEmail);
         } catch (e) {}
         let local = await readLocalJSON('users.json');
+        const prevUserRec = local.find(u => ((cleanId && String(u.id) === cleanId) || (cleanEmail && u.email?.trim().toLowerCase() === cleanEmail)));
         let matched = false;
         local = local.map(u => {
           if ((cleanId && String(u.id) === cleanId) || (cleanEmail && u.email?.trim().toLowerCase() === cleanEmail)) {
@@ -472,6 +514,16 @@ export async function PUT(request: Request) {
           local.push({ id: cleanId || Date.now(), username, email: cleanEmail, phone: phone || "", password: updatedHash || hashPassword(crypto.randomBytes(24).toString('hex')), dob: dob || "", gender: gender || "", avatar: avatar || "", created_at: new Date().toISOString() });
         }
         await writeLocalJSON('users.json', local);
+        await syncMemberAcrossStores({
+          previousName: prevUserRec?.username,
+          name: username,
+          previousEmail: prevUserRec?.email,
+          email: cleanEmail,
+          phone,
+          dob,
+          gender,
+          image: avatar || prevUserRec?.avatar || "",
+        });
       }
     }
 

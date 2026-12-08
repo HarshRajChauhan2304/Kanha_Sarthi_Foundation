@@ -463,83 +463,356 @@ export async function resilientPut({
   }
 }
 
+export interface MemberSyncInput {
+  previousName?: string;
+  name?: string;
+  previousEmail?: string;
+  email?: string;
+  phone?: string;
+  city?: string;
+  role?: string;
+  image?: string;
+  quote?: string;
+  gender?: string;
+  dob?: string;
+  volunteerAppId?: number | string;
+  highlightType?: 'directors' | 'volunteers';
+  upsertVolunteerHighlight?: boolean;
+}
+
+const DEFAULT_HIGHLIGHT_AVATAR =
+  "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150&auto=format&fit=crop&q=80";
+
+/**
+ * Synchronizes member profile photos and core details across Highlights (Directors + Volunteers),
+ * Volunteer Applications (including ID cards), Admin/User accounts, Star Volunteers, and Event rosters.
+ */
+export async function syncMemberAcrossStores(input: MemberSyncInput) {
+  const cleanName = (input.name || "").trim();
+  const cleanPrevName = (input.previousName || "").trim();
+  const cleanEmail = (input.email || "").trim().toLowerCase();
+  const cleanPrevEmail = (input.previousEmail || "").trim().toLowerCase();
+
+  let cleanQuote = (input.quote || "").trim();
+  let cleanImage = (input.image || "").trim();
+  let cleanGender = (input.gender || "").trim();
+
+  if (cleanQuote.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(cleanQuote);
+      cleanQuote = (parsed.text || "").trim();
+      if (!cleanImage && parsed.profile_photo) cleanImage = String(parsed.profile_photo).trim();
+      if (!cleanGender && parsed.gender) cleanGender = String(parsed.gender).trim();
+    } catch {}
+  }
+
+  const nameSet = new Set(
+    [cleanName, cleanPrevName].map((s) => s.toLowerCase()).filter(Boolean)
+  );
+  const emailSet = new Set(
+    [cleanEmail, cleanPrevEmail].filter(Boolean)
+  );
+
+  const matchesByNameOrEmail = (rec: any, extraNameField?: string) => {
+    if (!rec || typeof rec !== 'object') return false;
+    const recEmail = String(rec.email || "").trim().toLowerCase();
+    if (recEmail && emailSet.has(recEmail)) return true;
+    const recName = String(rec[extraNameField || 'name'] || rec.name || rec.username || "")
+      .trim()
+      .toLowerCase();
+    if (recName && nameSet.has(recName)) return true;
+    return false;
+  };
+
+  // 1. Sync about_highlights.json (BOTH directors & volunteers) + Supabase directors/volunteers
+  try {
+    const highlightsData: any = await getResilientData('about_highlights.json', {
+      directors: [],
+      volunteers: [],
+    });
+    const dirs: any[] = Array.isArray(highlightsData?.directors) ? [...highlightsData.directors] : [];
+    const vols: any[] = Array.isArray(highlightsData?.volunteers) ? [...highlightsData.volunteers] : [];
+    let hlChanged = false;
+
+    const updateHighlightList = async (list: any[], tableName: 'directors' | 'volunteers') => {
+      for (let i = 0; i < list.length; i++) {
+        const item = list[i];
+        if (!matchesByNameOrEmail(item)) continue;
+        const patch: any = {};
+        if (cleanName) patch.name = cleanName;
+        if (cleanImage) patch.image = cleanImage;
+        if (cleanQuote && cleanQuote !== "Proud to be a volunteer at Kanha Sarthi Foundation!") {
+          patch.quote = cleanQuote;
+        }
+        if (input.highlightType === tableName && input.role) {
+          patch.role = input.role.trim();
+        }
+        if (Object.keys(patch).length > 0) {
+          list[i] = { ...item, ...patch };
+          hlChanged = true;
+          try {
+            if (typeof item.id === 'number') {
+              await supabaseAdmin.from(tableName).update(patch).eq('id', item.id);
+            }
+          } catch {}
+        }
+      }
+    };
+
+    await updateHighlightList(dirs, 'directors');
+    await updateHighlightList(vols, 'volunteers');
+
+    // Also update any matching Supabase director/volunteer rows by previous/current name
+    for (const tableName of ['directors', 'volunteers'] as const) {
+      for (const lookupName of Array.from(nameSet)) {
+        try {
+          const { data: existingRows } = await supabaseAdmin
+            .from(tableName)
+            .select('*')
+            .ilike('name', lookupName);
+          if (Array.isArray(existingRows)) {
+            for (const row of existingRows) {
+              const patch: any = {};
+              if (cleanName) patch.name = cleanName;
+              if (cleanImage) patch.image = cleanImage;
+              if (cleanQuote && cleanQuote !== "Proud to be a volunteer at Kanha Sarthi Foundation!") {
+                patch.quote = cleanQuote;
+              }
+              if (input.highlightType === tableName && input.role) {
+                patch.role = input.role.trim();
+              }
+              if (Object.keys(patch).length > 0) {
+                await supabaseAdmin.from(tableName).update(patch).eq('id', row.id);
+              }
+            }
+          }
+        } catch {}
+      }
+    }
+
+    // If upsertVolunteerHighlight is requested (e.g. Approved volunteer), insert into volunteers highlight if absent
+    if (input.upsertVolunteerHighlight && cleanName) {
+      const existsInVols = vols.some((v) => matchesByNameOrEmail(v));
+      if (!existsInVols) {
+        const finalImg = cleanImage || DEFAULT_HIGHLIGHT_AVATAR;
+        const finalQuote = cleanQuote || "Proud to be a volunteer at Kanha Sarthi Foundation!";
+        const roleLabel = (input.role || "Volunteer").trim();
+        let newId: number = Math.floor(Math.random() * 2000000000) + 1;
+        try {
+          const { data: inserted } = await supabaseAdmin
+            .from('volunteers')
+            .insert([{ name: cleanName, role: roleLabel, image: finalImg, quote: finalQuote }])
+            .select()
+            .single();
+          if (inserted?.id) newId = inserted.id;
+        } catch {}
+        vols.push({
+          id: newId,
+          name: cleanName,
+          role: roleLabel,
+          image: finalImg,
+          quote: finalQuote,
+        });
+        hlChanged = true;
+      }
+    }
+
+    if (hlChanged) {
+      await saveResilientFallback('about_highlights.json', {
+        ...highlightsData,
+        directors: dirs,
+        volunteers: vols,
+      });
+    }
+  } catch (e) {
+    console.warn("syncMemberAcrossStores (highlights) error:", e);
+  }
+
+  // 2. Sync volunteer_applications.json + Supabase volunteer_applications
+  try {
+    const localApps = await getResilientData<any[]>('volunteer_applications.json', []);
+    if (Array.isArray(localApps)) {
+      let appsChanged = false;
+      const updatedApps = localApps.map((app) => {
+        const matchedById =
+          input.volunteerAppId !== undefined &&
+          input.volunteerAppId !== null &&
+          String(app.id) === String(input.volunteerAppId);
+        if (!matchedById && !matchesByNameOrEmail(app)) return app;
+
+        const nextApp: any = { ...app };
+        if (cleanName) nextApp.name = cleanName;
+        if (cleanEmail) nextApp.email = cleanEmail;
+        if (input.phone !== undefined && input.phone.trim()) nextApp.phone = input.phone.trim();
+        if (input.city !== undefined && input.city.trim()) nextApp.city = input.city.trim();
+        if (cleanGender) nextApp.gender = cleanGender;
+        if (input.dob !== undefined && input.dob.trim()) nextApp.dob = input.dob.trim();
+        if (cleanImage) nextApp.profile_photo = cleanImage;
+        if (
+          cleanQuote &&
+          cleanQuote !== "Proud to be a volunteer at Kanha Sarthi Foundation!" &&
+          cleanQuote !== "Created/Approved by Admin" &&
+          cleanQuote !== "Role updated by Admin"
+        ) {
+          nextApp.motivation = cleanQuote;
+        }
+        if (nextApp.id_card && typeof nextApp.id_card === 'object') {
+          nextApp.id_card = {
+            ...nextApp.id_card,
+            ...(cleanName ? { name: cleanName } : {}),
+            ...(cleanImage ? { photo: cleanImage } : {}),
+            ...(input.phone && input.phone.trim() ? { phone: input.phone.trim() } : {}),
+          };
+        }
+        appsChanged = true;
+
+        // Best-effort Supabase sync for this application
+        (async () => {
+          try {
+            if (app.id && typeof app.id === 'number' && app.id <= 2147483647) {
+              const packedMotivation = JSON.stringify({
+                text: nextApp.motivation || "",
+                profile_photo: nextApp.profile_photo || "",
+                gender: nextApp.gender || "",
+                ...(nextApp.id_card ? { id_card: nextApp.id_card } : {}),
+              });
+              await supabaseAdmin
+                .from('volunteer_applications')
+                .update({
+                  name: nextApp.name,
+                  email: nextApp.email,
+                  phone: nextApp.phone,
+                  city: nextApp.city,
+                  motivation: packedMotivation,
+                  ...(nextApp.dob ? { dob: nextApp.dob } : {}),
+                })
+                .eq('id', app.id);
+            }
+          } catch {}
+        })();
+
+        return nextApp;
+      });
+
+      if (appsChanged) {
+        await saveResilientFallback('volunteer_applications.json', updatedApps);
+      }
+    }
+  } catch (e) {
+    console.warn("syncMemberAcrossStores (volunteer_applications) error:", e);
+  }
+
+  // 3. Sync admin_users.json & users.json
+  for (const filename of ['admin_users.json', 'users.json'] as const) {
+    try {
+      const list = await getResilientData<any[]>(filename, []);
+      if (Array.isArray(list) && list.length > 0) {
+        let changed = false;
+        const nextList = list.map((u) => {
+          if (!matchesByNameOrEmail(u, 'username')) return u;
+          changed = true;
+          return {
+            ...u,
+            ...(cleanName ? { username: cleanName } : {}),
+            ...(cleanImage ? { avatar: cleanImage } : {}),
+            ...(input.phone && input.phone.trim() ? { phone: input.phone.trim() } : {}),
+            ...(cleanGender ? { gender: cleanGender } : {}),
+            ...(input.dob && input.dob.trim() ? { dob: input.dob.trim() } : {}),
+          };
+        });
+        if (changed) {
+          await saveResilientFallback(filename, nextList);
+        }
+      }
+    } catch {}
+  }
+
+  // 4. Sync star_volunteers.json
+  try {
+    const stars = await getResilientData<any[]>('star_volunteers.json', []);
+    if (Array.isArray(stars) && stars.length > 0) {
+      let starsChanged = false;
+      const nextStars = stars.map((s) => {
+        const matchId =
+          input.volunteerAppId !== undefined &&
+          s.volunteer_id !== undefined &&
+          String(s.volunteer_id) === String(input.volunteerAppId);
+        if (!matchId && !matchesByNameOrEmail(s)) return s;
+        starsChanged = true;
+        return {
+          ...s,
+          ...(cleanName ? { name: cleanName } : {}),
+          ...(cleanImage ? { profile_photo: cleanImage } : {}),
+          ...(cleanEmail ? { email: cleanEmail } : {}),
+          ...(input.phone && input.phone.trim() ? { phone: input.phone.trim() } : {}),
+          ...(cleanGender ? { gender: cleanGender } : {}),
+        };
+      });
+      if (starsChanged) {
+        await saveResilientFallback('star_volunteers.json', nextStars);
+      }
+    }
+  } catch {}
+
+  // 5. Sync events.json assigned_members avatars/names
+  try {
+    const events = await getResilientData<any[]>('events.json', []);
+    if (Array.isArray(events) && events.length > 0) {
+      let eventsChanged = false;
+      const nextEvents = events.map((ev) => {
+        if (!Array.isArray(ev?.assigned_members) || ev.assigned_members.length === 0) return ev;
+        let membersChanged = false;
+        const nextMembers = ev.assigned_members.map((m: any) => {
+          const matchVolId =
+            input.volunteerAppId !== undefined &&
+            m.volunteer_id !== undefined &&
+            String(m.volunteer_id) === String(input.volunteerAppId);
+          if (!matchVolId && !matchesByNameOrEmail(m)) return m;
+          membersChanged = true;
+          return {
+            ...m,
+            ...(cleanName ? { name: cleanName } : {}),
+            ...(cleanImage ? { avatar: cleanImage } : {}),
+            ...(cleanEmail ? { email: cleanEmail } : {}),
+            ...(input.phone && input.phone.trim() ? { phone: input.phone.trim() } : {}),
+          };
+        });
+        if (membersChanged) {
+          eventsChanged = true;
+          return { ...ev, assigned_members: nextMembers };
+        }
+        return ev;
+      });
+      if (eventsChanged) {
+        await saveResilientFallback('events.json', nextEvents);
+      }
+    }
+  } catch {}
+}
+
 export async function syncVolunteerToHighlights(app: {
   name: string;
+  previousName?: string;
+  email?: string;
+  phone?: string;
+  city?: string;
+  dob?: string;
   motivation?: string;
   profile_photo?: string;
   gender?: string;
+  id?: number | string;
 }) {
-  const defaultAvatar = "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150&auto=format&fit=crop&q=80";
-  const name = app.name;
-  const role = "Volunteer";
-  
-  let cleanQuote = app.motivation || "Proud to be a volunteer at Kanha Sarthi Foundation!";
-  let cleanImage = app.profile_photo || defaultAvatar;
-
-  if (app.motivation && app.motivation.trim().startsWith('{')) {
-    try {
-      const parsed = JSON.parse(app.motivation);
-      if (parsed.text) cleanQuote = parsed.text;
-      if (parsed.profile_photo) cleanImage = parsed.profile_photo;
-    } catch (e) {}
-  }
-
-  // 1. Supabase insert/update
-  let dbResult: any = null;
-  let dbSucceeded = false;
-  try {
-    const { data: existing, error: findError } = await supabaseAdmin
-      .from('volunteers')
-      .select('*')
-      .eq('name', name)
-      .maybeSingle();
-
-    if (!findError && existing) {
-      const { data, error } = await supabaseAdmin
-        .from('volunteers')
-        .update({ role, image: cleanImage, quote: cleanQuote })
-        .eq('id', existing.id)
-        .select()
-        .single();
-      if (!error && data) {
-        dbResult = data;
-        dbSucceeded = true;
-      }
-    } else {
-      const { data, error } = await supabaseAdmin
-        .from('volunteers')
-        .insert([{ name, role, image: cleanImage, quote: cleanQuote }])
-        .select()
-        .single();
-      if (!error && data) {
-        dbResult = data;
-        dbSucceeded = true;
-      }
-    }
-  } catch (dbErr) {}
-
-  // 2. Cloud-safe JSON sync
-  try {
-    let currentData: any = await getResilientData('about_highlights.json', { directors: [], volunteers: [] });
-    if (!currentData.volunteers) currentData.volunteers = [];
-
-    const newRecord = {
-      id: dbSucceeded && dbResult ? dbResult.id : (Math.floor(Math.random() * 2000000000) + 1),
-      name,
-      role,
-      image: cleanImage,
-      quote: cleanQuote
-    };
-
-    const idx = currentData.volunteers.findIndex((item: any) => item.name === name);
-    if (idx !== -1) {
-      currentData.volunteers[idx] = { ...currentData.volunteers[idx], ...newRecord };
-    } else {
-      currentData.volunteers.push(newRecord);
-    }
-
-    await saveResilientFallback('about_highlights.json', currentData);
-  } catch (err) {
-    console.error("Failed to sync approved volunteer to highlights:", err);
-  }
+  await syncMemberAcrossStores({
+    previousName: app.previousName,
+    name: app.name,
+    email: app.email,
+    phone: app.phone,
+    city: app.city,
+    dob: app.dob,
+    quote: app.motivation,
+    image: app.profile_photo,
+    gender: app.gender,
+    volunteerAppId: app.id,
+    upsertVolunteerHighlight: true,
+  });
 }
