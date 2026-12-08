@@ -202,7 +202,8 @@ export default function Navbar() {
 
   const activeNavItems = [
     ...((Array.isArray(navbarData?.navItems) && navbarData.navItems.length > 0) ? navbarData.navItems : navItems),
-    ...(isVolunteerLoggedIn ? [{ label: "Beneficiaries", href: "/admin/beneficiaries" }] : [])
+    ...(isVolunteerLoggedIn ? [{ label: "Beneficiaries", href: "/admin/beneficiaries" }] : []),
+    ...((isVolunteerLoggedIn || isAdminLoggedIn) ? [{ label: "Attendance", href: "/attendance" }] : [])
   ];
 
   if (pathname?.startsWith("/admin")) {
@@ -356,6 +357,9 @@ export default function Navbar() {
                         <a href="/volunteer/profile" onClick={() => setIsProfileDropdownOpen(false)} className="block px-4 py-2 text-sm text-zinc-800 hover:bg-gray-50 font-bold">
                           🤝 My Profile
                         </a>
+                        <a href="/attendance" onClick={() => setIsProfileDropdownOpen(false)} className="block px-4 py-2 text-sm text-zinc-800 hover:bg-gray-50 font-bold">
+                          📋 Member Attendance
+                        </a>
                         <div className="border-t border-gray-100 my-1"></div>
                         <button
                           onClick={handleSignOut}
@@ -376,9 +380,14 @@ export default function Navbar() {
                             </a>
                           )}
                           {isAdminLoggedIn && (
-                            <a href="/admin" onClick={() => setIsProfileDropdownOpen(false)} className="block px-4 py-2 text-sm text-zinc-800 hover:bg-gray-50 font-bold">
-                              ⚙️ Admin Panel
-                            </a>
+                            <>
+                              <a href="/admin" onClick={() => setIsProfileDropdownOpen(false)} className="block px-4 py-2 text-sm text-zinc-800 hover:bg-gray-50 font-bold">
+                                ⚙️ Admin Panel
+                              </a>
+                              <a href="/admin/events" onClick={() => setIsProfileDropdownOpen(false)} className="block px-4 py-2 text-sm text-zinc-800 hover:bg-gray-50 font-bold">
+                                📅 Events &amp; Attendance
+                              </a>
+                            </>
                           )}
                           <div className="border-t border-gray-100 my-1"></div>
                           <button

@@ -1,5 +1,11 @@
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
+import {
+  EventAttendanceRecord,
+  FoundationEvent,
+  enumerateEventDates,
+  formatEventDate,
+} from './events-attendance';
 
 function formatShortDate(dateStr?: string): string {
   if (!dateStr) return '-';
@@ -772,4 +778,328 @@ export async function exportVolunteerIdCardPDF(data: VolunteerIdCardExportData):
   const safeId = stripNonAsciiForPdf(data.card_id).replace(/[^a-zA-Z0-9_-]+/g, '_') || 'ID';
   doc.save(`KSF_Identity_Card_${safeName}_${safeId}.pdf`);
 }
+
+// ======================= EVENT MANAGEMENT & ATTENDANCE PDF REPORTS =======================
+
+export function exportEventAttendanceReportPDF(
+  event: FoundationEvent,
+  attendanceRecords: EventAttendanceRecord[]
+): void {
+  const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+  const eventDates = enumerateEventDates(event.start_date, event.end_date);
+  const eventAttendance = attendanceRecords.filter((r) => Number(r.event_id) === Number(event.id));
+  const generatedAt = new Date().toLocaleString('en-IN');
+
+  // Header Banner
+  doc.setFillColor(30, 77, 43);
+  doc.rect(0, 0, 297, 26, 'F');
+  doc.setTextColor(255, 255, 255);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(15);
+  doc.text('KANHA SARTHI FOUNDATION - EVENT & ATTENDANCE REPORT', 14, 11);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9);
+  const dateRangeText =
+    event.start_date === event.end_date
+      ? formatEventDate(event.start_date)
+      : `${formatEventDate(event.start_date)} to ${formatEventDate(event.end_date)} (${eventDates.length} Days)`;
+  doc.text(
+    `Event: ${stripNonAsciiForPdf(event.title)}  |  Period: ${stripNonAsciiForPdf(dateRangeText)}  |  Generated: ${stripNonAsciiForPdf(generatedAt)}`,
+    14,
+    18.5
+  );
+
+  let cursorY = 32;
+
+  // Event Metadata & Outcome Summary Box
+  const totalPresent = eventAttendance.filter((a) => a.status === 'Present').length;
+  const totalLate = eventAttendance.filter((a) => a.status === 'Late').length;
+  const totalAbsent = eventAttendance.filter((a) => a.status === 'Absent').length;
+  const totalExcused = eventAttendance.filter((a) => a.status === 'Excused').length;
+
+  const metaRows: [string, string][] = [
+    ['Event Title & Category', stripNonAsciiForPdf(`${event.title} (${event.category || 'General Drive'})`)],
+    ['Status & Schedule', stripNonAsciiForPdf(`${event.status} | ${dateRangeText}${event.start_time ? ` (${event.start_time}${event.end_time ? ` - ${event.end_time}` : ''})` : ''}`)],
+    ['Venue / Location', stripNonAsciiForPdf(event.location || '-')],
+    ['Assigned Members & Marks', `${(event.assigned_members || []).length} Assigned | ${eventAttendance.length} Attendance Entries (Present: ${totalPresent}, Late: ${totalLate}, Absent: ${totalAbsent}, Excused: ${totalExcused})`],
+  ];
+
+  if (event.description) {
+    metaRows.push(['Event Description', stripNonAsciiForPdf(event.description)]);
+  }
+  if (event.report?.beneficiaries_served || event.report?.budget_spent) {
+    metaRows.push([
+      'Impact & Budget',
+      stripNonAsciiForPdf(
+        `Beneficiaries Served: ${event.report?.beneficiaries_served || '-'}  |  Budget Spent: ${event.report?.budget_spent || '-'}`
+      ),
+    ]);
+  }
+  if (event.report?.summary) {
+    metaRows.push(['Event Report Summary', stripNonAsciiForPdf(event.report.summary)]);
+  }
+  if (event.report?.highlights) {
+    metaRows.push(['Key Highlights', stripNonAsciiForPdf(event.report.highlights)]);
+  }
+  if (event.report?.outcomes) {
+    metaRows.push(['Outcomes / Remarks', stripNonAsciiForPdf(event.report.outcomes)]);
+  }
+
+  autoTable(doc, {
+    startY: cursorY,
+    head: [['Event Details', 'Information']],
+    body: metaRows,
+    styles: { fontSize: 8, cellPadding: 2.2, overflow: 'linebreak' },
+    headStyles: { fillColor: [30, 77, 43], textColor: 255, fontStyle: 'bold' },
+    columnStyles: {
+      0: { cellWidth: 52, fontStyle: 'bold' },
+      1: { cellWidth: 217 },
+    },
+  });
+
+  cursorY = ((doc as any).lastAutoTable?.finalY || cursorY + 40) + 7;
+
+  // Build unified Member Roster (assigned members + any extra ad-hoc attendees from records)
+  const memberMap = new Map<
+    string,
+    { member_key: string; name: string; role: string; phone: string; email: string }
+  >();
+
+  for (const m of event.assigned_members || []) {
+    memberMap.set(m.member_key, {
+      member_key: m.member_key,
+      name: m.name,
+      role: m.role,
+      phone: m.phone || '-',
+      email: m.email || '-',
+    });
+  }
+  for (const r of eventAttendance) {
+    if (!memberMap.has(r.member_key)) {
+      memberMap.set(r.member_key, {
+        member_key: r.member_key,
+        name: r.member_name,
+        role: r.member_role,
+        phone: r.member_phone || '-',
+        email: r.member_email || '-',
+      });
+    }
+  }
+
+  const allMembers = Array.from(memberMap.values());
+  const rosterRows = allMembers.map((m, idx) => {
+    const memberMarks = eventAttendance.filter((r) => r.member_key === m.member_key);
+    const pCount = memberMarks.filter((r) => r.status === 'Present').length;
+    const lCount = memberMarks.filter((r) => r.status === 'Late').length;
+    const aCount = memberMarks.filter((r) => r.status === 'Absent').length;
+    const eCount = memberMarks.filter((r) => r.status === 'Excused').length;
+    const totalDays = Math.max(1, eventDates.length);
+    const rate = Math.round(((pCount + lCount) / totalDays) * 100);
+
+    const dayBreakdown = eventDates
+      .map((d) => {
+        const rec = memberMarks.find((r) => r.date === d);
+        const label = formatEventDate(d).split(' ').slice(0, 2).join(' ');
+        const tag = rec ? rec.status[0] : '-';
+        return `${label}:${tag}`;
+      })
+      .join(' | ');
+
+    return [
+      String(idx + 1),
+      stripNonAsciiForPdf(m.name),
+      stripNonAsciiForPdf(m.role),
+      stripNonAsciiForPdf(m.phone),
+      String(pCount),
+      String(lCount),
+      String(aCount),
+      String(eCount),
+      `${rate}%`,
+      stripNonAsciiForPdf(dayBreakdown),
+    ];
+  });
+
+  if (rosterRows.length > 0) {
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(10);
+    doc.setTextColor(30, 77, 43);
+    doc.text('MEMBER ATTENDANCE SUMMARY (P=Present, L=Late, A=Absent, E=Excused)', 14, cursorY);
+
+    autoTable(doc, {
+      startY: cursorY + 2.5,
+      head: [[
+        'S.No.',
+        'Member Name',
+        'Role',
+        'Phone',
+        'Present',
+        'Late',
+        'Absent',
+        'Excused',
+        'Rate',
+        'Date-Wise Marks',
+      ]],
+      body: rosterRows,
+      styles: { fontSize: 7.4, cellPadding: 2.0, overflow: 'linebreak', valign: 'top' },
+      headStyles: { fillColor: [30, 77, 43], textColor: 255, fontStyle: 'bold' },
+      alternateRowStyles: { fillColor: [246, 250, 247] },
+      columnStyles: {
+        0: { cellWidth: 11 },
+        1: { cellWidth: 36, fontStyle: 'bold' },
+        2: { cellWidth: 30 },
+        3: { cellWidth: 26 },
+        4: { cellWidth: 14, halign: 'center' },
+        5: { cellWidth: 12, halign: 'center' },
+        6: { cellWidth: 14, halign: 'center' },
+        7: { cellWidth: 15, halign: 'center' },
+        8: { cellWidth: 13, halign: 'center', fontStyle: 'bold' },
+        9: { cellWidth: 98 },
+      },
+      didDrawPage: (data) => {
+        const pageHeight = doc.internal.pageSize.getHeight();
+        doc.setFontSize(7.5);
+        doc.setTextColor(120, 120, 120);
+        doc.text(
+          `Kanha Sarthi Foundation - Event Management & Attendance Report | Page ${data.pageNumber}`,
+          14,
+          pageHeight - 6
+        );
+      },
+    });
+
+    cursorY = ((doc as any).lastAutoTable?.finalY || cursorY + 30) + 7;
+  }
+
+  // Detailed Daily Attendance Log
+  if (eventAttendance.length > 0) {
+    const sortedLog = [...eventAttendance].sort((a, b) =>
+      a.date !== b.date ? a.date.localeCompare(b.date) : (a.member_name || '').localeCompare(b.member_name || '')
+    );
+
+    const logRows = sortedLog.map((r, idx) => [
+      String(idx + 1),
+      stripNonAsciiForPdf(formatEventDate(r.date)),
+      stripNonAsciiForPdf(r.member_name),
+      stripNonAsciiForPdf(r.member_role),
+      stripNonAsciiForPdf(r.status),
+      stripNonAsciiForPdf(r.check_in_time || '-'),
+      stripNonAsciiForPdf(r.remarks || '-'),
+      stripNonAsciiForPdf(r.marked_by_email || r.marked_by_role || '-'),
+    ]);
+
+    if (cursorY > 165) {
+      doc.addPage();
+      cursorY = 16;
+    }
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(10);
+    doc.setTextColor(30, 77, 43);
+    doc.text('PARTICULAR DATE-WISE ATTENDANCE LOG', 14, cursorY);
+
+    autoTable(doc, {
+      startY: cursorY + 2.5,
+      head: [[
+        'S.No.',
+        'Date',
+        'Member Name',
+        'Role',
+        'Status',
+        'Check-In',
+        'Remarks',
+        'Marked By',
+      ]],
+      body: logRows,
+      styles: { fontSize: 7.4, cellPadding: 2.0, overflow: 'linebreak' },
+      headStyles: { fillColor: [243, 166, 30], textColor: [0, 0, 0], fontStyle: 'bold' },
+      alternateRowStyles: { fillColor: [250, 250, 250] },
+      didDrawPage: (data) => {
+        const pageHeight = doc.internal.pageSize.getHeight();
+        doc.setFontSize(7.5);
+        doc.setTextColor(120, 120, 120);
+        doc.text(
+          `Kanha Sarthi Foundation - Event Management & Attendance Report | Page ${data.pageNumber}`,
+          14,
+          pageHeight - 6
+        );
+      },
+    });
+  }
+
+  const safeTitle = stripNonAsciiForPdf(event.title).replace(/[^a-zA-Z0-9_-]+/g, '_') || 'Event';
+  doc.save(`KSF_Event_Report_${safeTitle}_${getCleanFilenameStamp()}.pdf`);
+}
+
+export function exportAllEventsSummaryPDF(
+  events: FoundationEvent[],
+  allAttendance: EventAttendanceRecord[]
+): void {
+  const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+  const generatedAt = new Date().toLocaleString('en-IN');
+
+  doc.setFillColor(30, 77, 43);
+  doc.rect(0, 0, 297, 24, 'F');
+  doc.setTextColor(255, 255, 255);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(15);
+  doc.text('KANHA SARTHI FOUNDATION - ALL EVENTS & ATTENDANCE SUMMARY REPORT', 14, 11);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9);
+  doc.text(
+    `Total Events: ${events.length}  |  Total Attendance Entries: ${allAttendance.length}  |  Generated: ${stripNonAsciiForPdf(generatedAt)}`,
+    14,
+    18
+  );
+
+  const rows = events.map((ev, idx) => {
+    const days = enumerateEventDates(ev.start_date, ev.end_date).length;
+    const evAtt = allAttendance.filter((a) => Number(a.event_id) === Number(ev.id));
+    const presentCount = evAtt.filter((a) => a.status === 'Present' || a.status === 'Late').length;
+    return [
+      String(idx + 1),
+      stripNonAsciiForPdf(ev.title),
+      stripNonAsciiForPdf(ev.category || 'Drive'),
+      stripNonAsciiForPdf(`${formatEventDate(ev.start_date)} - ${formatEventDate(ev.end_date)} (${days}d)`),
+      stripNonAsciiForPdf(ev.location || '-'),
+      stripNonAsciiForPdf(ev.status),
+      String((ev.assigned_members || []).length),
+      `${presentCount} / ${evAtt.length}`,
+      stripNonAsciiForPdf(ev.report?.beneficiaries_served || '-'),
+      stripNonAsciiForPdf(ev.report?.summary || ev.description || '-'),
+    ];
+  });
+
+  autoTable(doc, {
+    startY: 29,
+    head: [[
+      'S.No.',
+      'Event Title',
+      'Category',
+      'Dates',
+      'Location',
+      'Status',
+      'Assigned',
+      'Present / Marks',
+      'Beneficiaries',
+      'Report Summary',
+    ]],
+    body: rows,
+    styles: { fontSize: 7.5, cellPadding: 2.2, overflow: 'linebreak', valign: 'top' },
+    headStyles: { fillColor: [30, 77, 43], textColor: 255, fontStyle: 'bold' },
+    alternateRowStyles: { fillColor: [246, 250, 247] },
+    didDrawPage: (data) => {
+      const pageHeight = doc.internal.pageSize.getHeight();
+      doc.setFontSize(7.5);
+      doc.setTextColor(120, 120, 120);
+      doc.text(
+        `Kanha Sarthi Foundation - Consolidated Events Report | Page ${data.pageNumber}`,
+        14,
+        pageHeight - 6
+      );
+    },
+  });
+
+  doc.save(`Kanha_Sarthi_All_Events_Report_${getCleanFilenameStamp()}.pdf`);
+}
+
 

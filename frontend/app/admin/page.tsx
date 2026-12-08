@@ -2518,6 +2518,12 @@ export default function AdminPanelPage() {
               </button>
             )}
             <a
+              href="/admin/events"
+              className="px-4 py-2.5 bg-[#1E4D2B] hover:bg-[#15381E] text-white text-xs font-black uppercase tracking-wider rounded-full transition-all flex items-center gap-1.5 shadow border border-emerald-500/30"
+            >
+              📅 Events &amp; Attendance
+            </a>
+            <a
               href="/admin/id-card"
               className="px-4 py-2.5 bg-[#F3A61E] hover:bg-[#d68f12] text-black text-xs font-black uppercase tracking-wider rounded-full transition-all flex items-center gap-1.5 shadow"
             >
