@@ -690,6 +690,17 @@ export default function AdminPanelPage() {
         console.error("Error loading beneficiaries for verification queue:", benErr);
       }
 
+      // Fetch volunteer tasks always so pending task proof notifications stay in sync across tabs
+      try {
+        const taskNotifyRes = await fetch('/api/volunteer/tasks', { cache: 'no-store', credentials: 'include' });
+        const taskNotifyData = await taskNotifyRes.json();
+        if (taskNotifyData.success && Array.isArray(taskNotifyData.tasks)) {
+          setTasks(taskNotifyData.tasks);
+        }
+      } catch (taskNotifyErr) {
+        console.error("Error loading tasks for notification check:", taskNotifyErr);
+      }
+
       if (activeTab === "Causes") {
         const res = await fetch('/api/causes', { cache: 'no-store' });
         const data = await res.json();
@@ -4059,16 +4070,26 @@ export default function AdminPanelPage() {
                           <span className="ml-1.5 px-2 py-0.5 bg-zinc-850 rounded text-xs text-zinc-400">{task.task_time}</span>
                         </td>
                         <td className="px-6 py-4">
-                          <span className={`px-2 py-0.5 rounded text-[10px] font-black uppercase border ${task.status === "Completed"
-                            ? 'bg-emerald-950/30 text-emerald-450 border-emerald-900/40'
-                            : task.status === "Processing"
-                              ? 'bg-blue-950/30 text-blue-450 border-blue-900/40'
-                              : task.status === "Started"
-                                ? 'bg-indigo-950/30 text-indigo-400 border-indigo-900/40'
-                                : 'bg-amber-950/30 text-amber-450 border-amber-900/40'
-                            }`}>
-                            {task.status}
-                          </span>
+                          <div className="flex flex-col items-start gap-1">
+                            <span className={`px-2 py-0.5 rounded text-[10px] font-black uppercase border ${task.status === "Completed"
+                              ? 'bg-emerald-950/30 text-emerald-450 border-emerald-900/40'
+                              : task.status === "Processing"
+                                ? 'bg-blue-950/30 text-blue-450 border-blue-900/40'
+                                : task.status === "Started"
+                                  ? 'bg-indigo-950/30 text-indigo-400 border-indigo-900/40'
+                                  : 'bg-amber-950/30 text-amber-450 border-amber-900/40'
+                              }`}>
+                              {task.status}
+                            </span>
+                            {task.status === "Completed" && task.proof_media && (
+                              <span className={`px-2 py-0.5 rounded text-[9px] font-bold border ${task.admin_verified
+                                ? 'bg-emerald-950/40 text-emerald-300 border-emerald-500/30'
+                                : 'bg-amber-950/40 text-amber-300 border-amber-500/30'
+                                }`}>
+                                {task.admin_verified ? 'Approved & Verified ✅' : '⏳ Proof Pending Verify'}
+                              </span>
+                            )}
+                          </div>
                         </td>
                         <td className="px-6 py-4 text-right whitespace-nowrap">
                           <div className="flex justify-end items-center gap-2">
@@ -8613,20 +8634,36 @@ export default function AdminPanelPage() {
                 <button
                   onClick={async () => {
                     try {
+                      const approvedId = viewingTaskProof.id;
                       const res = await fetch('/api/volunteer/tasks', {
                         method: 'PUT',
-                        headers: { 'Content-Type': 'application/json' },
+                        headers: getAdminAuthHeaders(),
+                        credentials: 'include',
+                        cache: 'no-store',
                         body: JSON.stringify({
-                          id: viewingTaskProof.id,
+                          id: approvedId,
                           status: "Completed",
                           admin_verified: true
                         })
                       });
                       const data = await res.json();
-                      if (data.success) {
-                        alert("✅ Task completion approved! Delivery notification & social impact frame released to donor.");
+                      if (res.ok && data.success) {
+                        const updatedTask = data.task || { ...viewingTaskProof, status: "Completed", admin_verified: true };
+                        setTasks((prev) =>
+                          prev.map((t) =>
+                            String(t.id) === String(approvedId)
+                              ? { ...t, ...updatedTask, status: "Completed", admin_verified: true }
+                              : t
+                          )
+                        );
+                        setViewingTaskProof((prev: any) =>
+                          prev ? { ...prev, ...updatedTask, status: "Completed", admin_verified: true } : prev
+                        );
                         setIsViewProofModalOpen(false);
-                        fetchData();
+                        triggerAlert("✅ Task completion approved & verified! Notification cleared and proof released.");
+                        await fetchData();
+                      } else {
+                        alert(data.error || "Failed to approve task proof.");
                       }
                     } catch (e) {
                       alert("Error approving task proof.");

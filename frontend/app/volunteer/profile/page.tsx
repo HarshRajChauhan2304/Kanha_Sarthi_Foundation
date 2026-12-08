@@ -188,7 +188,10 @@ export default function VolunteerProfilePage() {
   const fetchTasks = async (volId: number, email?: string) => {
     try {
       setTasksLoading(true);
-      const res = await fetch(`/api/volunteer/tasks?volunteer_id=${volId}&email=${encodeURIComponent(email || '')}`);
+      const res = await fetch(
+        `/api/volunteer/tasks?volunteer_id=${volId}&email=${encodeURIComponent(email || '')}`,
+        { cache: 'no-store', credentials: 'include' }
+      );
       const data = await res.json();
       if (data.success && Array.isArray(data.tasks)) {
         setTasks(data.tasks);
@@ -222,11 +225,16 @@ export default function VolunteerProfilePage() {
       const res = await fetch('/api/volunteer/tasks', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        cache: 'no-store',
         body: JSON.stringify({ id: taskId, status: newStatus })
       });
       const data = await res.json();
       if (data.success && volunteer) {
-        fetchTasks(volunteer.id);
+        if (data.task) {
+          setTasks((prev) => prev.map((t) => (String(t.id) === String(taskId) ? { ...t, ...data.task } : t)));
+        }
+        fetchTasks(volunteer.id, volunteer.email);
       }
     } catch (e) {
       console.error("Error updating task status:", e);
@@ -257,6 +265,8 @@ export default function VolunteerProfilePage() {
       const res = await fetch('/api/volunteer/tasks', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        cache: 'no-store',
         body: JSON.stringify({
           id: completingTask.id,
           status: "Completed",
@@ -269,7 +279,7 @@ export default function VolunteerProfilePage() {
       const data = await res.json();
       if (data.success) {
         setIsCompletionModalOpen(false);
-        if (volunteer) fetchTasks(volunteer.id);
+        if (volunteer) fetchTasks(volunteer.id, volunteer.email);
       } else {
         setCompletionError(data.error || "Failed to save completion proof.");
       }
@@ -1130,7 +1140,7 @@ export default function VolunteerProfilePage() {
                       {tasks.map(task => (
                         <div key={task.id} className="bg-zinc-950/50 border border-zinc-800/80 p-4 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                           <div>
-                            <div className="flex items-center gap-2">
+                            <div className="flex flex-wrap items-center gap-2">
                               <h4 className="text-sm font-bold text-white">{task.task_title}</h4>
                               <span className={`px-2 py-0.5 rounded text-[8px] font-black uppercase border ${task.status === "Completed"
                                 ? 'bg-emerald-950/30 text-emerald-400 border-emerald-900/35'
@@ -1142,6 +1152,17 @@ export default function VolunteerProfilePage() {
                                 }`}>
                                 {task.status}
                               </span>
+                              {task.status === "Completed" && (
+                                <span
+                                  className={`px-2 py-0.5 rounded text-[8px] font-black uppercase border ${
+                                    task.admin_verified
+                                      ? 'bg-emerald-950/50 text-[#52c47c] border-emerald-500/40'
+                                      : 'bg-amber-950/40 text-amber-300 border-amber-500/40'
+                                  }`}
+                                >
+                                  {task.admin_verified ? 'Admin Verified ✅' : '⏳ Verification Pending'}
+                                </span>
+                              )}
                             </div>
                             {task.task_description && (
                               <p className="text-xs text-zinc-400 mt-1.5 max-w-md leading-relaxed">{task.task_description}</p>
@@ -1407,8 +1428,18 @@ export default function VolunteerProfilePage() {
                           </div>
                           <div className="text-left sm:text-right flex sm:flex-col justify-between items-center sm:items-end">
                             <span className="text-sm font-black text-[#F3A61E]">{d.amount || "₹0"}</span>
-                            <span className="px-2 py-0.5 rounded text-[8px] font-black uppercase bg-emerald-950/40 text-emerald-400 border border-emerald-900/40">
-                              {d.payment_status || "Completed"}
+                            <span
+                              className={`px-2 py-0.5 rounded text-[8px] font-black uppercase border ${
+                                d.payment_status === 'PENDING_VERIFICATION'
+                                  ? 'bg-amber-950/40 text-amber-300 border-amber-500/40'
+                                  : 'bg-emerald-950/40 text-emerald-400 border-emerald-900/40'
+                              }`}
+                            >
+                              {d.payment_status === 'PENDING_VERIFICATION'
+                                ? '⏳ Verification Pending'
+                                : d.payment_status === 'SUCCESS'
+                                ? 'Verified ✅'
+                                : d.payment_status || 'Completed'}
                             </span>
                           </div>
                         </div>
@@ -1865,6 +1896,19 @@ export default function VolunteerProfilePage() {
               <p className="text-xs text-zinc-400 mb-6 font-medium">Completed task records and proof details for: <strong className="text-[#F3A61E]">{viewingTaskProof.task_title}</strong></p>
 
               <div className="space-y-4">
+                <div
+                  className={`px-4 py-2.5 rounded-xl border text-xs font-black uppercase tracking-wider flex items-center justify-between ${
+                    viewingTaskProof.admin_verified
+                      ? 'bg-emerald-950/40 border-emerald-500/40 text-[#52c47c]'
+                      : 'bg-amber-950/40 border-amber-500/40 text-amber-300'
+                  }`}
+                >
+                  <span>Admin Verification</span>
+                  <span>
+                    {viewingTaskProof.admin_verified ? '✅ Approved & Verified' : '⏳ Verification Pending'}
+                  </span>
+                </div>
+
                 <div className="grid grid-cols-2 gap-4 bg-zinc-955/60 p-4 rounded-2xl border border-zinc-800/80">
                   <div>
                     <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-wider">Money Received</label>

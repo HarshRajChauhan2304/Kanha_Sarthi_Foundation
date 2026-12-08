@@ -6,6 +6,8 @@ import { requireAuth } from '@/lib/rbac';
 import { logAuditEvent } from '@/lib/audit-logger';
 import { getClientIp } from '@/lib/rate-limiter';
 
+export const dynamic = 'force-dynamic';
+
 const getLocalTasks = (): any[] => {
   try {
     const dataPath = getFallbackPath('volunteer_tasks.json');
@@ -28,6 +30,19 @@ const saveLocalTasks = (tasks: any[]) => {
   }
 };
 
+const TASK_META_KEYS = [
+  'donor_name',
+  'donor_email',
+  'donation_id',
+  'cause',
+  'quantity',
+  'donation_amount',
+  'is_premium',
+  'premium_file',
+  'beneficiary_name',
+  'admin_verified',
+] as const;
+
 // Helper to decode metadata from task_description
 const parseTaskMeta = (task: any) => {
   if (!task || !task.task_description) return task;
@@ -46,6 +61,17 @@ const parseTaskMeta = (task: any) => {
     }
   }
   return task;
+};
+
+const extractMetaFromTask = (task: any): Record<string, any> => {
+  const parsed = parseTaskMeta(task) || {};
+  const meta: Record<string, any> = {};
+  for (const key of TASK_META_KEYS) {
+    if (parsed[key] !== undefined && parsed[key] !== '') {
+      meta[key] = parsed[key];
+    }
+  }
+  return meta;
 };
 
 // GET tasks (RBAC scoped: Admin = all; Volunteer = assigned tasks + verified proofs; Public/User = verified anonymized proofs only)
@@ -86,13 +112,44 @@ export async function GET(request: Request) {
       console.warn("Supabase tasks GET error:", err.message);
     }
 
+    const fallbackRaw = await getResilientData<any[]>('volunteer_tasks.json', []);
+    const fallbackParsed = (Array.isArray(fallbackRaw) ? fallbackRaw : []).map(parseTaskMeta);
+    const fallbackById = new Map<string, any>();
+    for (const item of fallbackParsed) {
+      if (item && item.id !== undefined) fallbackById.set(String(item.id), item);
+    }
+
     if (!supabaseSucceeded) {
-      const fallbackList = await getResilientData<any[]>('volunteer_tasks.json', []);
-      let filtered: any[] = Array.isArray(fallbackList) ? fallbackList : [];
+      let filtered = fallbackParsed;
       if (effectiveVolId !== null && !isNaN(effectiveVolId)) {
         filtered = filtered.filter((t: any) => String(t.volunteer_id) === String(effectiveVolId));
       }
-      tasks = filtered.map(parseTaskMeta);
+      tasks = filtered;
+    } else {
+      // Merge resilient metadata/updates (e.g., admin_verified) onto Supabase rows
+      // and include resilient-only tasks with timestamp fallback IDs (> 32-bit int)
+      const seenIds = new Set<string>();
+      tasks = tasks.map((t: any) => {
+        seenIds.add(String(t.id));
+        const resMatch = fallbackById.get(String(t.id));
+        if (!resMatch) return t;
+        return {
+          ...resMatch,
+          ...t,
+          admin_verified: Boolean(t.admin_verified || resMatch.admin_verified),
+          proof_media: t.proof_media || resMatch.proof_media,
+          feedback: t.feedback || resMatch.feedback,
+          beneficiary_name: t.beneficiary_name || resMatch.beneficiary_name,
+        };
+      });
+      for (const resItem of fallbackParsed) {
+        const resIdNum = Number(resItem.id);
+        if (!seenIds.has(String(resItem.id)) && !isNaN(resIdNum) && resIdNum > 2147483647) {
+          if (effectiveVolId === null || isNaN(effectiveVolId) || String(resItem.volunteer_id) === String(effectiveVolId)) {
+            tasks.push(resItem);
+          }
+        }
+      }
     }
 
     // Sort descending by id
@@ -227,15 +284,13 @@ export async function POST(request: Request) {
       };
     }
 
-    // Sync to resilient cloud storage & local JSON in background to ensure lightning-fast response (< 500ms)
-    (async () => {
-      try {
-        const current = await getResilientData<any[]>('volunteer_tasks.json', []);
-        const updated = [savedTask, ...current.filter((t: any) => String(t.id) !== String(savedTask.id))];
-        await saveResilientFallback('volunteer_tasks.json', updated);
-        saveLocalTasks(updated);
-      } catch (_) {}
-    })();
+    // Persist to resilient cloud storage & local JSON before returning
+    try {
+      const current = await getResilientData<any[]>('volunteer_tasks.json', []);
+      const updated = [savedTask, ...current.filter((t: any) => String(t.id) !== String(savedTask.id))];
+      await saveResilientFallback('volunteer_tasks.json', updated);
+      saveLocalTasks(updated);
+    } catch (_) {}
 
     logAuditEvent({
       eventType: 'VOLUNTEER_UPDATE',
@@ -275,30 +330,77 @@ export async function PUT(request: Request) {
     }
 
     const idNum = parseInt(String(id), 10);
+    const isIdWithinIntRange = !isNaN(idNum) && idNum <= 2147483647;
+    const isCallerAdmin = auth.user?.role === 'admin';
 
-    // Pack extra fields into metadata
-    const meta: any = {};
-    if (donor_name !== undefined) meta.donor_name = donor_name;
-    if (donor_email !== undefined) meta.donor_email = donor_email;
-    if (donation_id !== undefined) meta.donation_id = donation_id;
-    if (cause !== undefined) meta.cause = cause;
-    if (quantity !== undefined) meta.quantity = quantity;
-    if (donation_amount !== undefined) meta.donation_amount = donation_amount;
-    if (is_premium !== undefined) meta.is_premium = !!is_premium;
-    if (premium_file !== undefined) meta.premium_file = premium_file;
-    if (beneficiary_name !== undefined) meta.beneficiary_name = beneficiary_name;
-    if (admin_verified !== undefined) meta.admin_verified = !!admin_verified;
+    // Load existing task first so partial updates (such as admin_verified: true)
+    // preserve clean description + existing __META__ fields across both stores.
+    let existingDbTask: any = null;
+    if (isIdWithinIntRange) {
+      try {
+        const { data: existingRow } = await supabaseAdmin
+          .from('volunteer_tasks')
+          .select('*')
+          .eq('id', idNum)
+          .maybeSingle();
+        if (existingRow) {
+          existingDbTask = parseTaskMeta(existingRow);
+        }
+      } catch (_) {}
+    }
+
+    const currentResilient = await getResilientData<any[]>('volunteer_tasks.json', []);
+    const resilientList = Array.isArray(currentResilient) ? [...currentResilient] : [];
+    const existingResilientIdx = resilientList.findIndex((t: any) => String(t.id) === String(id));
+    const existingResilientTask = existingResilientIdx !== -1 ? parseTaskMeta(resilientList[existingResilientIdx]) : null;
+    const existingTask = existingDbTask
+      ? { ...(existingResilientTask || {}), ...existingDbTask }
+      : existingResilientTask;
+
+    if (!isCallerAdmin && existingTask && String(existingTask.volunteer_id) !== String(auth.user?.id)) {
+      return NextResponse.json(
+        { success: false, error: 'You may only update tasks assigned to your volunteer profile.' },
+        { status: 403 }
+      );
+    }
+
+    // Collect metadata updates supplied in request body (admin_verified restricted to admins)
+    const metaFromBody: Record<string, any> = {};
+    if (donor_name !== undefined) metaFromBody.donor_name = donor_name;
+    if (donor_email !== undefined) metaFromBody.donor_email = donor_email;
+    if (donation_id !== undefined) metaFromBody.donation_id = donation_id;
+    if (cause !== undefined) metaFromBody.cause = cause;
+    if (quantity !== undefined) metaFromBody.quantity = quantity;
+    if (donation_amount !== undefined) metaFromBody.donation_amount = donation_amount;
+    if (is_premium !== undefined) metaFromBody.is_premium = !!is_premium;
+    if (premium_file !== undefined) metaFromBody.premium_file = premium_file;
+    if (beneficiary_name !== undefined) metaFromBody.beneficiary_name = beneficiary_name;
+    if (isCallerAdmin && admin_verified !== undefined) metaFromBody.admin_verified = !!admin_verified;
+
+    const existingMeta = existingTask ? extractMetaFromTask(existingTask) : {};
+    const mergedMeta: Record<string, any> = {
+      ...existingMeta,
+      ...metaFromBody,
+    };
+
+    const baseDesc = (
+      task_description !== undefined
+        ? String(task_description || '')
+        : String(existingTask?.task_description || '')
+    ).trim();
+
+    const shouldUpdateDescription =
+      task_description !== undefined || Object.keys(metaFromBody).length > 0;
 
     let fullDescription: string | undefined = undefined;
-    if (task_description !== undefined) {
-      const baseDesc = (task_description || "").trim();
-      fullDescription = Object.keys(meta).length > 0
-        ? (baseDesc ? `${baseDesc}\n__META__:${JSON.stringify(meta)}` : `__META__:${JSON.stringify(meta)}`)
+    if (shouldUpdateDescription) {
+      fullDescription = Object.keys(mergedMeta).length > 0
+        ? (baseDesc ? `${baseDesc}\n__META__:${JSON.stringify(mergedMeta)}` : `__META__:${JSON.stringify(mergedMeta)}`)
         : baseDesc;
     }
 
     const updateFields: any = {};
-    if (volunteer_id !== undefined && !isNaN(parseInt(volunteer_id, 10))) {
+    if (isCallerAdmin && volunteer_id !== undefined && !isNaN(parseInt(volunteer_id, 10))) {
       updateFields.volunteer_id = parseInt(volunteer_id, 10);
     }
     if (task_title !== undefined) updateFields.task_title = task_title;
@@ -316,7 +418,7 @@ export async function PUT(request: Request) {
 
     // 1. Update in Supabase
     try {
-      if (!isNaN(idNum) && Object.keys(updateFields).length > 0) {
+      if (isIdWithinIntRange && Object.keys(updateFields).length > 0) {
         const { data, error } = await supabaseAdmin
           .from('volunteer_tasks')
           .update(updateFields)
@@ -334,32 +436,46 @@ export async function PUT(request: Request) {
       console.warn("Supabase tasks update error:", dbErr.message);
     }
 
-    // 2. Sync to resilient storage in background for instant response
-    const mergedItem = {
+    // 2. Persist cleanly to resilient cloud storage + local JSON synchronously
+    const cleanMergedItem = {
+      ...(existingTask || {}),
       ...updateFields,
-      ...(task_description !== undefined ? { task_description } : {}),
-      ...meta,
-      id
+      ...mergedMeta,
+      task_description: baseDesc,
+      id: existingTask?.id ?? id,
     };
-    if (!updatedResult) updatedResult = mergedItem;
 
-    (async () => {
-      try {
-        const current = await getResilientData<any[]>('volunteer_tasks.json', []);
-        const idx = current.findIndex((t: any) => String(t.id) === String(id));
-        if (idx !== -1) {
-          current[idx] = { ...current[idx], ...mergedItem };
-        } else {
-          current.unshift(mergedItem);
-        }
-        await saveResilientFallback('volunteer_tasks.json', current);
-        saveLocalTasks(current);
-      } catch (_) {}
-    })();
+    try {
+      if (existingResilientIdx !== -1) {
+        resilientList[existingResilientIdx] = cleanMergedItem;
+      } else {
+        resilientList.unshift(cleanMergedItem);
+      }
+      await saveResilientFallback('volunteer_tasks.json', resilientList);
+      saveLocalTasks(resilientList);
+    } catch (resErr: any) {
+      console.warn("Resilient tasks update warning:", resErr?.message || resErr);
+    }
+
+    const finalTask = updatedResult
+      ? { ...cleanMergedItem, ...updatedResult, ...mergedMeta, task_description: baseDesc }
+      : cleanMergedItem;
+
+    if (isCallerAdmin && admin_verified === true) {
+      logAuditEvent({
+        eventType: 'VOLUNTEER_UPDATE',
+        severity: 'info',
+        actorEmail: auth.user?.email || 'admin@kanhafoundation.org',
+        actorRole: 'admin',
+        ipAddress: getClientIp(request),
+        action: `Verified & released task completion proof for task #${id}`,
+        status: 'SUCCESS'
+      });
+    }
 
     return NextResponse.json({ 
       success: true, 
-      task: updatedResult || body 
+      task: finalTask 
     });
   } catch (err: any) {
     return NextResponse.json({ success: false, error: err.message }, { status: 500 });
