@@ -15,6 +15,7 @@ import {
   resolveAttendanceVerification,
 } from "@/lib/events-attendance";
 import { exportEventAttendanceReportPDF } from "@/lib/report-export";
+import StudyClassAttendancePanel from "@/components/StudyClassAttendancePanel";
 
 const STATUS_OPTIONS: AttendanceStatus[] = ["Present", "Late", "Absent", "Excused"];
 const LEAVE_TYPES = [
@@ -38,6 +39,7 @@ export default function MemberAttendancePage() {
   const [toast, setToast] = useState<string | null>(null);
 
   const [eventFilterMode, setEventFilterMode] = useState<"all" | "assigned">("all");
+  const [portalTab, setPortalTab] = useState<"events" | "study">("events");
   const [selectedEventId, setSelectedEventId] = useState<number | null>(null);
   const [selectedDate, setSelectedDate] = useState<string>("");
 
@@ -133,6 +135,12 @@ export default function MemberAttendancePage() {
   };
 
   useEffect(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get("tab") === "study") {
+        setPortalTab("study");
+      }
+    } catch {}
     let active = true;
     verifyServerSession().then((session) => {
       if (!active) return;
@@ -508,7 +516,39 @@ export default function MemberAttendancePage() {
           </div>
         </div>
 
-        {loadingData ? (
+        {/* Portal Switcher: Event Team Attendance vs Study Kit Classes */}
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => setPortalTab("events")}
+            className={`px-4 py-2.5 rounded-2xl text-xs font-black border cursor-pointer transition-all ${
+              portalTab === "events"
+                ? "bg-[#1E4D2B] text-white border-[#52c47c] shadow-lg"
+                : "bg-zinc-900/70 text-zinc-300 border-zinc-800 hover:border-zinc-700"
+            }`}
+          >
+            👥 Team &amp; Event Attendance ({events.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setPortalTab("study")}
+            className={`px-4 py-2.5 rounded-2xl text-xs font-black border cursor-pointer transition-all ${
+              portalTab === "study"
+                ? "bg-blue-600 text-white border-blue-400 shadow-lg"
+                : "bg-zinc-900/70 text-zinc-300 border-zinc-800 hover:border-zinc-700"
+            }`}
+          >
+            📚 Study Kit Classes Attendance (Online &amp; Offline)
+          </button>
+        </div>
+
+        {portalTab === "study" ? (
+          <StudyClassAttendancePanel
+            userRole={userRole}
+            sessionUser={sessionUser}
+            onNotify={notify}
+          />
+        ) : loadingData ? (
           <div className="py-16 text-center text-zinc-400 text-sm">Loading scheduled events...</div>
         ) : events.length === 0 ? (
           <div className="bg-zinc-900/50 border border-zinc-800 rounded-3xl p-10 text-center space-y-3">

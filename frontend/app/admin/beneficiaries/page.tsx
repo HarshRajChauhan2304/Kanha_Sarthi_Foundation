@@ -890,6 +890,12 @@ export default function AdminBeneficiariesPage() {
             >
               ← Back to Dashboard
             </a>
+            <a
+              href="/attendance?tab=study"
+              className="px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs rounded-xl shadow-lg transition-all cursor-pointer flex items-center gap-1.5"
+            >
+              <span>📚 Study Kit Class Attendance (Online/Offline) ↗</span>
+            </a>
             <button
               onClick={handleStartAdd}
               className="px-5 py-2.5 bg-[#1E4D2B] hover:bg-[#15381E] text-white font-bold text-xs rounded-xl shadow-lg transition-all cursor-pointer flex items-center gap-1.5"
@@ -930,7 +936,15 @@ export default function AdminBeneficiariesPage() {
           </div>
           <div className="bg-white dark:bg-[#101412] p-4 rounded-2xl border border-gray-150/45 dark:border-zinc-850">
             <span className="text-[10px] font-black text-blue-500 uppercase tracking-widest block">📚 Study Kits</span>
-            <span className="text-2xl font-black text-blue-600 dark:text-blue-400 block mt-1">{studyKitCount}</span>
+            <div className="flex items-baseline justify-between gap-2 mt-1">
+              <span className="text-2xl font-black text-blue-600 dark:text-blue-400">{studyKitCount}</span>
+              <a
+                href="/attendance?tab=study"
+                className="text-[10px] font-black text-blue-500 hover:underline"
+              >
+                Class Attendance ↗
+              </a>
+            </div>
           </div>
           <div className="bg-white dark:bg-[#101412] p-4 rounded-2xl border border-gray-150/45 dark:border-zinc-850">
             <span className="text-[10px] font-black text-amber-500 uppercase tracking-widest block">🎂 Birthday</span>

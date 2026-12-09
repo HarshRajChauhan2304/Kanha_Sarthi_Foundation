@@ -1016,22 +1016,39 @@ export default function VolunteerProfilePage() {
                     </a>
 
                     {memberHasPermission(volunteer, "manage_beneficiaries") && (
-                      <a
-                        href="/admin/beneficiaries"
-                        className="p-3 rounded-xl bg-zinc-900/70 border border-zinc-800 hover:border-[#52c47c] transition-all flex items-center justify-between"
-                      >
-                        <div>
-                          <span className="text-xs font-black text-white block">
-                            🤝 Beneficiaries {memberHasPermission(volunteer, "verify_beneficiaries") ? "& Verify" : "Registry"}
-                          </span>
-                          <span className="text-[10px] text-zinc-400">
-                            {memberHasPermission(volunteer, "verify_beneficiaries")
-                              ? "Add, view & verify beneficiaries"
-                              : "Register & view beneficiaries"}
-                          </span>
-                        </div>
-                        <span className="text-[#52c47c] text-xs font-black">↗</span>
-                      </a>
+                      <>
+                        <a
+                          href="/admin/beneficiaries"
+                          className="p-3 rounded-xl bg-zinc-900/70 border border-zinc-800 hover:border-[#52c47c] transition-all flex items-center justify-between"
+                        >
+                          <div>
+                            <span className="text-xs font-black text-white block">
+                              🤝 Beneficiaries {memberHasPermission(volunteer, "verify_beneficiaries") ? "& Verify" : "Registry"}
+                            </span>
+                            <span className="text-[10px] text-zinc-400">
+                              {memberHasPermission(volunteer, "verify_beneficiaries")
+                                ? "Add, view & verify beneficiaries"
+                                : "Register & view beneficiaries"}
+                            </span>
+                          </div>
+                          <span className="text-[#52c47c] text-xs font-black">↗</span>
+                        </a>
+
+                        <a
+                          href="/attendance?tab=study"
+                          className="p-3 rounded-xl bg-blue-500/10 border border-blue-500/35 hover:border-blue-400 transition-all flex items-center justify-between"
+                        >
+                          <div>
+                            <span className="text-xs font-black text-blue-300 block">
+                              📚 Study Kit Class Attendance
+                            </span>
+                            <span className="text-[10px] text-zinc-300">
+                              Mark Online &amp; Offline student attendance
+                            </span>
+                          </div>
+                          <span className="text-blue-300 text-xs font-black">↗</span>
+                        </a>
+                      </>
                     )}
 
                     {(memberHasPermission(volunteer, "manage_events") ||

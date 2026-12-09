@@ -3410,15 +3410,23 @@ export default function AdminPanelPage() {
                           Open the full registry to record new beneficiary profiles, verify volunteer submissions from the Admin&apos;s end, track Aadhaar cards, assign causes, and document distribution photos.
                         </p>
                       </div>
-                      <a
-                        href="/admin/beneficiaries"
-                        className="px-6 py-3.5 bg-[#F3A61E] hover:bg-[#d68f12] text-black text-xs font-black uppercase tracking-widest rounded-2xl transition-all cursor-pointer text-center flex items-center justify-center gap-2 shadow-lg hover:shadow-amber-500/10 hover:scale-[1.02] shrink-0"
-                      >
-                        <svg className="h-4 w-4 shrink-0 stroke-[2.5]" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                          <path strokeLinecap="round" strokeLinejoin="round" d="M13 7l5 5m0 0l-5 5m5-5H6" />
-                        </svg>
-                        <span>Open Beneficiaries Room</span>
-                      </a>
+                      <div className="flex flex-wrap items-center gap-3 shrink-0">
+                        <a
+                          href="/attendance?tab=study"
+                          className="px-5 py-3.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-black uppercase tracking-wider rounded-2xl transition-all cursor-pointer text-center flex items-center justify-center gap-2 shadow-lg shrink-0"
+                        >
+                          <span>📚 Study Kit Class Attendance</span>
+                        </a>
+                        <a
+                          href="/admin/beneficiaries"
+                          className="px-6 py-3.5 bg-[#F3A61E] hover:bg-[#d68f12] text-black text-xs font-black uppercase tracking-widest rounded-2xl transition-all cursor-pointer text-center flex items-center justify-center gap-2 shadow-lg hover:shadow-amber-500/10 hover:scale-[1.02] shrink-0"
+                        >
+                          <svg className="h-4 w-4 shrink-0 stroke-[2.5]" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                            <path strokeLinecap="round" strokeLinejoin="round" d="M13 7l5 5m0 0l-5 5m5-5H6" />
+                          </svg>
+                          <span>Open Beneficiaries Room</span>
+                        </a>
+                      </div>
                     </div>
                   </div>
 

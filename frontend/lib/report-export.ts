@@ -8,6 +8,7 @@ import {
   formatEventDate,
   resolveAttendanceVerification,
 } from './events-attendance';
+import { StudyAttendanceRecord, StudyKitStudent } from './study-attendance';
 
 function formatShortDate(dateStr?: string): string {
   if (!dateStr) return '-';
@@ -1300,5 +1301,119 @@ export function exportAllEventsSummaryPDF(
 
   doc.save(`Kanha_Sarthi_All_Events_Report_${getCleanFilenameStamp()}.pdf`);
 }
+
+export function exportStudyAttendanceReportPDF(
+  students: StudyKitStudent[],
+  records: StudyAttendanceRecord[],
+  scopeLabel: string
+): void {
+  const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+  const generatedAt = new Date().toLocaleString('en-IN');
+
+  const onlineRecords = records.filter((r) => r.mode === 'Online');
+  const offlineRecords = records.filter((r) => r.mode === 'Offline');
+  const presentCount = records.filter((r) => r.status === 'Present' || r.status === 'Late').length;
+
+  doc.setFillColor(30, 77, 43);
+  doc.rect(0, 0, 297, 25, 'F');
+  doc.setTextColor(255, 255, 255);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(14);
+  doc.text('KANHA SARTHI FOUNDATION - STUDY KIT CLASS ATTENDANCE REPORT', 14, 10.5);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.8);
+  doc.text(
+    `Scope: ${stripNonAsciiForPdf(scopeLabel)}  |  Students: ${students.length}  |  Online Marks: ${onlineRecords.length}  |  Offline Marks: ${offlineRecords.length}  |  Present/Late: ${presentCount}  |  Generated: ${stripNonAsciiForPdf(generatedAt)}`,
+    14,
+    18.5
+  );
+
+  let cursorY = 30;
+  doc.setTextColor(30, 77, 43);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(10.5);
+  doc.text('1. Student-Wise Study Kit Class Attendance Summary (Online & Offline)', 14, cursorY);
+  cursorY += 3;
+
+  const summaryRows = students.map((stu, idx) => {
+    const stuRecs = records.filter((r) => String(r.beneficiary_id) === String(stu.beneficiary_id));
+    const onTotal = stuRecs.filter((r) => r.mode === 'Online').length;
+    const onPres = stuRecs.filter((r) => r.mode === 'Online' && (r.status === 'Present' || r.status === 'Late')).length;
+    const offTotal = stuRecs.filter((r) => r.mode === 'Offline').length;
+    const offPres = stuRecs.filter((r) => r.mode === 'Offline' && (r.status === 'Present' || r.status === 'Late')).length;
+    const total = stuRecs.length;
+    const pres = onPres + offPres;
+    const pct = total > 0 ? `${Math.round((pres / total) * 100)}%` : '0%';
+    return [
+      String(idx + 1),
+      stripNonAsciiForPdf(stu.student_name),
+      stripNonAsciiForPdf(stu.guardian_name || '-'),
+      stripNonAsciiForPdf(stu.phone || '-'),
+      `${onPres} / ${onTotal}`,
+      `${offPres} / ${offTotal}`,
+      `${pres} / ${total}`,
+      pct,
+    ];
+  });
+
+  autoTable(doc, {
+    startY: cursorY,
+    head: [[
+      'S.No.',
+      'Student / Beneficiary',
+      'Guardian',
+      'Phone',
+      'Online (Pres/Tot)',
+      'Offline (Pres/Tot)',
+      'Overall (Pres/Tot)',
+      'Attendance %',
+    ]],
+    body: summaryRows.length > 0 ? summaryRows : [['-', 'No Study Kit beneficiaries found.', '-', '-', '0 / 0', '0 / 0', '0 / 0', '0%']],
+    styles: { fontSize: 7.6, cellPadding: 2.1, overflow: 'linebreak' },
+    headStyles: { fillColor: [30, 77, 43], textColor: 255, fontStyle: 'bold' },
+    alternateRowStyles: { fillColor: [246, 250, 247] },
+  });
+
+  cursorY = ((doc as any).lastAutoTable?.finalY || cursorY + 24) + 8;
+  doc.setTextColor(30, 77, 43);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(10.5);
+  doc.text(`2. Detailed Class Attendance Log (${records.length} Entries)`, 14, cursorY);
+  cursorY += 3;
+
+  const logRows = records.map((r, idx) => [
+    String(idx + 1),
+    stripNonAsciiForPdf(formatEventDate(r.date)),
+    stripNonAsciiForPdf(r.mode),
+    stripNonAsciiForPdf([r.batch_name, r.class_topic].filter(Boolean).join(' - ') || 'Regular Class'),
+    stripNonAsciiForPdf(r.student_name),
+    stripNonAsciiForPdf(r.status),
+    stripNonAsciiForPdf(r.verification_status || 'Verified'),
+    stripNonAsciiForPdf(r.marked_by_name || r.marked_by_email || r.marked_by_role || '-'),
+    stripNonAsciiForPdf(r.remarks || '-'),
+  ]);
+
+  autoTable(doc, {
+    startY: cursorY,
+    head: [['S.No.', 'Date', 'Mode', 'Topic / Batch', 'Student', 'Status', 'Verify', 'Marked By', 'Remarks']],
+    body: logRows.length > 0 ? logRows : [['-', '-', '-', '-', 'No class attendance records in selected scope.', '-', '-', '-', '-']],
+    styles: { fontSize: 7.3, cellPadding: 2.0, overflow: 'linebreak' },
+    headStyles: { fillColor: [243, 166, 30], textColor: [0, 0, 0], fontStyle: 'bold' },
+    alternateRowStyles: { fillColor: [252, 249, 242] },
+    didDrawPage: (data) => {
+      const pageHeight = doc.internal.pageSize.getHeight();
+      doc.setFontSize(7.5);
+      doc.setTextColor(120, 120, 120);
+      doc.text(
+        `Kanha Sarthi Foundation - Study Kit Class Attendance | Page ${data.pageNumber}`,
+        14,
+        pageHeight - 6
+      );
+    },
+  });
+
+  doc.save(`KSF_Study_Kit_Class_Attendance_${getCleanFilenameStamp()}.pdf`);
+}
+
 
 
