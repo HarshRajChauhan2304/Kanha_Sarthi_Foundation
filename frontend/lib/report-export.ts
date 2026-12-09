@@ -791,6 +791,7 @@ export function exportEventAttendanceReportPDF(
     allEvents?: FoundationEvent[];
     allBeneficiaries?: ExportableBeneficiary[];
     leaveRequests?: LeaveRequestRecord[];
+    beneficiaryAttendance?: StudyAttendanceRecord[];
   }
 ): void {
   const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
@@ -802,6 +803,9 @@ export function exportEventAttendanceReportPDF(
   const allBeneficiaries = options?.allBeneficiaries || [];
   const eventLeaves = (options?.leaveRequests || []).filter(
     (l) => l.event_id && Number(l.event_id) === Number(event.id)
+  );
+  const eventBenAttendance = (options?.beneficiaryAttendance || []).filter(
+    (r) => Number(r.event_id) === Number(event.id)
   );
 
   // Header Banner
@@ -1224,6 +1228,47 @@ export function exportEventAttendanceReportPDF(
       styles: { fontSize: 7.3, cellPadding: 2.0, overflow: 'linebreak' },
       headStyles: { fillColor: [243, 166, 30], textColor: [0, 0, 0], fontStyle: 'bold' },
     });
+
+    cursorY = ((doc as any).lastAutoTable?.finalY || cursorY + 25) + 7;
+  }
+
+  // Event Beneficiaries Day-Wise Attendance Table
+  if (eventBenAttendance.length > 0) {
+    if (cursorY > 165) {
+      doc.addPage();
+      cursorY = 16;
+    }
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(10);
+    doc.setTextColor(30, 77, 43);
+    doc.text(`BENEFICIARIES DAY-WISE ATTENDANCE FOR THIS EVENT (${eventBenAttendance.length} Marks)`, 14, cursorY);
+
+    autoTable(doc, {
+      startY: cursorY + 2.5,
+      head: [[
+        'S.No.',
+        'Date',
+        'Event Day',
+        'Beneficiary / Student',
+        'Class Mode',
+        'Status',
+        'Verify',
+        'Topic / Remarks',
+      ]],
+      body: eventBenAttendance.map((r, idx) => [
+        String(idx + 1),
+        stripNonAsciiForPdf(formatEventDate(r.date)),
+        stripNonAsciiForPdf(r.event_day_label || '-'),
+        stripNonAsciiForPdf(r.student_name),
+        stripNonAsciiForPdf(r.mode),
+        stripNonAsciiForPdf(r.status),
+        stripNonAsciiForPdf(r.verification_status || 'Verified'),
+        stripNonAsciiForPdf([r.class_topic, r.remarks].filter(Boolean).join(' - ') || '-'),
+      ]),
+      styles: { fontSize: 7.3, cellPadding: 2.0, overflow: 'linebreak' },
+      headStyles: { fillColor: [37, 99, 235], textColor: 255, fontStyle: 'bold' },
+      alternateRowStyles: { fillColor: [244, 248, 255] },
+    });
   }
 
   const safeTitle = stripNonAsciiForPdf(event.title).replace(/[^a-zA-Z0-9_-]+/g, '_') || 'Event';
@@ -1384,6 +1429,7 @@ export function exportStudyAttendanceReportPDF(
   const logRows = records.map((r, idx) => [
     String(idx + 1),
     stripNonAsciiForPdf(formatEventDate(r.date)),
+    stripNonAsciiForPdf(r.event_title ? `${r.event_title}${r.event_day_label ? ` (${r.event_day_label})` : ''}` : 'General Class'),
     stripNonAsciiForPdf(r.mode),
     stripNonAsciiForPdf([r.batch_name, r.class_topic].filter(Boolean).join(' - ') || 'Regular Class'),
     stripNonAsciiForPdf(r.student_name),
@@ -1395,8 +1441,8 @@ export function exportStudyAttendanceReportPDF(
 
   autoTable(doc, {
     startY: cursorY,
-    head: [['S.No.', 'Date', 'Mode', 'Topic / Batch', 'Student', 'Status', 'Verify', 'Marked By', 'Remarks']],
-    body: logRows.length > 0 ? logRows : [['-', '-', '-', '-', 'No class attendance records in selected scope.', '-', '-', '-', '-']],
+    head: [['S.No.', 'Date', 'Event / Day', 'Mode', 'Topic / Batch', 'Student', 'Status', 'Verify', 'Marked By', 'Remarks']],
+    body: logRows.length > 0 ? logRows : [['-', '-', '-', '-', '-', 'No class attendance records in selected scope.', '-', '-', '-', '-']],
     styles: { fontSize: 7.3, cellPadding: 2.0, overflow: 'linebreak' },
     headStyles: { fillColor: [243, 166, 30], textColor: [0, 0, 0], fontStyle: 'bold' },
     alternateRowStyles: { fillColor: [252, 249, 242] },

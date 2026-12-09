@@ -6,6 +6,9 @@ export interface StudyAttendanceRecord {
   id: number;
   date: string; // YYYY-MM-DD
   mode: StudyClassMode;
+  event_id?: number | null;
+  event_title?: string;
+  event_day_label?: string;
   class_topic?: string;
   batch_name?: string;
   beneficiary_id: number | string;

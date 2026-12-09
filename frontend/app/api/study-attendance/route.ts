@@ -49,6 +49,7 @@ export async function GET(request: Request) {
     const monthFilter = searchParams.get('month');
     const modeFilter = searchParams.get('mode');
     const beneficiaryIdFilter = searchParams.get('beneficiary_id');
+    const eventIdFilter = searchParams.get('event_id');
 
     const raw = await getResilientData<StudyAttendanceRecord[]>(STUDY_ATTENDANCE_FILE, []);
     let list = Array.isArray(raw) ? [...raw] : [];
@@ -65,6 +66,9 @@ export async function GET(request: Request) {
     }
     if (beneficiaryIdFilter) {
       list = list.filter((r) => String(r.beneficiary_id) === String(beneficiaryIdFilter));
+    }
+    if (eventIdFilter) {
+      list = list.filter((r) => String(r.event_id ?? '') === String(eventIdFilter));
     }
 
     list.sort((a, b) => {
@@ -126,6 +130,12 @@ export async function POST(request: Request) {
     const defaultMode = normalizeClassMode(body.mode);
     const defaultTopic = sanitizeString(body.class_topic || '', 160);
     const defaultBatch = sanitizeString(body.batch_name || '', 100);
+    const defaultEventId =
+      body.event_id !== undefined && body.event_id !== null && body.event_id !== ''
+        ? Number(body.event_id)
+        : null;
+    const defaultEventTitle = sanitizeString(body.event_title || '', 160);
+    const defaultEventDayLabel = sanitizeString(body.event_day_label || '', 40);
     const rawEntries = Array.isArray(body.entries) ? body.entries : [body];
 
     if (rawEntries.length === 0) {
@@ -150,6 +160,13 @@ export async function POST(request: Request) {
       }
 
       const mode = entry?.mode ? normalizeClassMode(entry.mode) : defaultMode;
+      const entryEventIdRaw = entry?.event_id !== undefined ? entry.event_id : defaultEventId;
+      const entryEventId =
+        entryEventIdRaw !== undefined && entryEventIdRaw !== null && entryEventIdRaw !== '' && !isNaN(Number(entryEventIdRaw))
+          ? Number(entryEventIdRaw)
+          : null;
+      const entryEventTitle = sanitizeString(entry?.event_title ?? defaultEventTitle, 160);
+      const entryEventDayLabel = sanitizeString(entry?.event_day_label ?? defaultEventDayLabel, 40);
       const classTopic = sanitizeString(entry?.class_topic ?? defaultTopic, 160);
       const batchName = sanitizeString(entry?.batch_name ?? defaultBatch, 100);
       const status = normalizeStudyStatus(entry?.status);
@@ -170,13 +187,17 @@ export async function POST(request: Request) {
         (r) =>
           r.date === date &&
           normalizeClassMode(r.mode) === mode &&
-          String(r.beneficiary_id) === String(beneficiaryId)
+          String(r.beneficiary_id) === String(beneficiaryId) &&
+          String(r.event_id ?? '') === String(entryEventId ?? '')
       );
 
       if (existingIdx !== -1) {
         list[existingIdx] = {
           ...list[existingIdx],
           mode,
+          event_id: entryEventId,
+          event_title: entryEventTitle || list[existingIdx].event_title || '',
+          event_day_label: entryEventDayLabel || list[existingIdx].event_day_label || '',
           class_topic: classTopic || list[existingIdx].class_topic || '',
           batch_name: batchName || list[existingIdx].batch_name || '',
           student_name: studentName,
@@ -200,6 +221,9 @@ export async function POST(request: Request) {
           id: maxId,
           date,
           mode,
+          event_id: entryEventId,
+          event_title: entryEventTitle,
+          event_day_label: entryEventDayLabel,
           class_topic: classTopic,
           batch_name: batchName,
           beneficiary_id: beneficiaryId,

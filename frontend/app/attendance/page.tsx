@@ -40,6 +40,7 @@ export default function MemberAttendancePage() {
 
   const [eventFilterMode, setEventFilterMode] = useState<"all" | "assigned">("all");
   const [portalTab, setPortalTab] = useState<"events" | "study">("events");
+  const [studyEventId, setStudyEventId] = useState<number | null>(null);
   const [selectedEventId, setSelectedEventId] = useState<number | null>(null);
   const [selectedDate, setSelectedDate] = useState<string>("");
 
@@ -139,6 +140,10 @@ export default function MemberAttendancePage() {
       const params = new URLSearchParams(window.location.search);
       if (params.get("tab") === "study") {
         setPortalTab("study");
+      }
+      const evIdParam = params.get("event_id");
+      if (evIdParam && !isNaN(Number(evIdParam))) {
+        setStudyEventId(Number(evIdParam));
       }
     } catch {}
     let active = true;
@@ -546,6 +551,8 @@ export default function MemberAttendancePage() {
           <StudyClassAttendancePanel
             userRole={userRole}
             sessionUser={sessionUser}
+            events={events}
+            initialEventId={studyEventId}
             onNotify={notify}
           />
         ) : loadingData ? (
@@ -663,15 +670,27 @@ export default function MemberAttendancePage() {
                         {selectedEvent.location ? ` • 📍 ${selectedEvent.location}` : ""}
                       </p>
                     </div>
-                    {userRole === "admin" && (
+                    <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
-                        onClick={() => exportEventAttendanceReportPDF(selectedEvent, attendance)}
-                        className="px-4 py-2 bg-red-650 hover:bg-red-700 text-white text-xs font-black rounded-xl cursor-pointer"
+                        onClick={() => {
+                          setStudyEventId(selectedEvent.id);
+                          setPortalTab("study");
+                        }}
+                        className="px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-black rounded-xl cursor-pointer shadow"
                       >
-                        📄 Download PDF Report
+                        📚 Mark Beneficiaries Attendance (This Event)
                       </button>
-                    )}
+                      {userRole === "admin" && (
+                        <button
+                          type="button"
+                          onClick={() => exportEventAttendanceReportPDF(selectedEvent, attendance)}
+                          className="px-4 py-2 bg-red-650 hover:bg-red-700 text-white text-xs font-black rounded-xl cursor-pointer"
+                        >
+                          📄 Download PDF Report
+                        </button>
+                      )}
+                    </div>
                   </div>
 
                   {/* Date Picker Pills across Start -> End */}

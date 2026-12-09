@@ -2,7 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from "react";
 import { memberHasPermission } from "@/lib/ngo-roles";
-import { formatEventDate } from "@/lib/events-attendance";
+import { FoundationEvent, enumerateEventDates, formatEventDate } from "@/lib/events-attendance";
 import {
   StudyAttendanceRecord,
   StudyAttendanceStatus,
@@ -16,6 +16,8 @@ import { exportStudyAttendanceReportPDF } from "@/lib/report-export";
 interface StudyClassAttendancePanelProps {
   userRole: "admin" | "volunteer" | "user" | null;
   sessionUser: any;
+  events?: FoundationEvent[];
+  initialEventId?: number | null;
   onNotify?: (msg: string) => void;
 }
 
@@ -24,12 +26,18 @@ const STATUS_OPTIONS: StudyAttendanceStatus[] = ["Present", "Late", "Absent", "E
 export default function StudyClassAttendancePanel({
   userRole,
   sessionUser,
+  events: eventsProp,
+  initialEventId = null,
   onNotify,
 }: StudyClassAttendancePanelProps) {
   const todayStr = new Date().toISOString().slice(0, 10);
 
   const [selectedDate, setSelectedDate] = useState<string>(todayStr);
   const [selectedMode, setSelectedMode] = useState<StudyClassMode>("Offline");
+  const [selectedEventId, setSelectedEventId] = useState<string>(
+    initialEventId ? String(initialEventId) : ""
+  );
+  const [eventsList, setEventsList] = useState<FoundationEvent[]>(eventsProp || []);
   const [classTopic, setClassTopic] = useState<string>("Regular Study Kit Class");
   const [batchName, setBatchName] = useState<string>("");
 
@@ -40,9 +48,10 @@ export default function StudyClassAttendancePanel({
   const [savingRowKey, setSavingRowKey] = useState<string | null>(null);
   const [verifyingId, setVerifyingId] = useState<number | null>(null);
 
-  const [showAllBeneficiaries, setShowAllBeneficiaries] = useState<boolean>(false);
+  const [rosterScope, setRosterScope] = useState<"studykit" | "event" | "all">("studykit");
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [historyModeFilter, setHistoryModeFilter] = useState<"ALL" | StudyClassMode>("ALL");
+  const [historyEventFilter, setHistoryEventFilter] = useState<string>("ALL");
   const [historyMonthFilter, setHistoryMonthFilter] = useState<string>(todayStr.slice(0, 7));
 
   // Local draft map keyed by String(beneficiary_id)
@@ -61,15 +70,23 @@ export default function StudyClassAttendancePanel({
   const loadStudyAttendanceData = async () => {
     setLoading(true);
     try {
-      const [benRes, attRes] = await Promise.all([
+      const requests: Promise<Response>[] = [
         fetch("/api/beneficiaries", { cache: "no-store", credentials: "include" }),
         fetch("/api/study-attendance", { cache: "no-store", credentials: "include" }),
-      ]);
+      ];
+      if (!eventsProp) {
+        requests.push(fetch("/api/events", { cache: "no-store" }));
+      }
+      const [benRes, attRes, evRes] = await Promise.all(requests);
       const benData = benRes.ok ? await benRes.json() : [];
       const attData = attRes.ok ? await attRes.json() : [];
 
       setAllBeneficiaries(Array.isArray(benData) ? benData : []);
       setRecords(Array.isArray(attData) ? attData : []);
+      if (evRes && evRes.ok) {
+        const evData = await evRes.json();
+        if (Array.isArray(evData)) setEventsList(evData);
+      }
     } catch (err) {
       console.error("Error loading study kit class attendance:", err);
     } finally {
@@ -78,15 +95,60 @@ export default function StudyClassAttendancePanel({
   };
 
   useEffect(() => {
+    if (eventsProp) setEventsList(eventsProp);
+  }, [eventsProp]);
+
+  useEffect(() => {
+    if (initialEventId) {
+      setSelectedEventId(String(initialEventId));
+    }
+  }, [initialEventId]);
+
+  useEffect(() => {
     loadStudyAttendanceData();
   }, []);
 
+  const mappedEvent = useMemo(
+    () => eventsList.find((e) => String(e.id) === String(selectedEventId)) || null,
+    [eventsList, selectedEventId]
+  );
+
+  const mappedEventDates = useMemo(
+    () => (mappedEvent ? enumerateEventDates(mappedEvent.start_date, mappedEvent.end_date) : []),
+    [mappedEvent]
+  );
+
+  const mappedEventDayLabel = useMemo(() => {
+    if (!mappedEvent) return "";
+    const idx = mappedEventDates.indexOf(selectedDate);
+    return idx !== -1 ? `Day ${idx + 1}` : formatEventDate(selectedDate);
+  }, [mappedEvent, mappedEventDates, selectedDate]);
+
+  useEffect(() => {
+    if (!mappedEvent) return;
+    const dates = enumerateEventDates(mappedEvent.start_date, mappedEvent.end_date);
+    if (dates.length > 0 && !dates.includes(selectedDate)) {
+      setSelectedDate(dates.includes(todayStr) ? todayStr : dates[0]);
+    }
+  }, [selectedEventId, mappedEvent]);
+
   const studyStudents: StudyKitStudent[] = useMemo(() => {
-    const source = showAllBeneficiaries
-      ? allBeneficiaries
-      : allBeneficiaries.filter(isStudyKitBeneficiary);
+    let source = allBeneficiaries;
+    if (rosterScope === "studykit") {
+      source = allBeneficiaries.filter(isStudyKitBeneficiary);
+    } else if (rosterScope === "event" && mappedEvent) {
+      const linkedIds = new Set((mappedEvent.report?.beneficiary_ids || []).map((id) => String(id)));
+      const markedForEventIds = new Set(
+        records
+          .filter((r) => String(r.event_id ?? "") === String(mappedEvent.id))
+          .map((r) => String(r.beneficiary_id))
+      );
+      source = allBeneficiaries.filter(
+        (b) => linkedIds.has(String(b.id)) || markedForEventIds.has(String(b.id))
+      );
+    }
     return source.map(resolveStudyKitStudent);
-  }, [allBeneficiaries, showAllBeneficiaries]);
+  }, [allBeneficiaries, rosterScope, mappedEvent, records]);
 
   const filteredStudents: StudyKitStudent[] = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -101,16 +163,20 @@ export default function StudyClassAttendancePanel({
     );
   }, [studyStudents, searchQuery]);
 
-  // Existing records for selected date + mode
+  // Existing records for selected date + mode (+ mapped event)
   const sessionRecordsByBeneficiary = useMemo(() => {
     const map = new Map<string, StudyAttendanceRecord>();
     for (const r of records) {
-      if (r.date === selectedDate && r.mode === selectedMode) {
+      if (
+        r.date === selectedDate &&
+        r.mode === selectedMode &&
+        String(r.event_id ?? "") === String(selectedEventId || "")
+      ) {
         map.set(String(r.beneficiary_id), r);
       }
     }
     return map;
-  }, [records, selectedDate, selectedMode]);
+  }, [records, selectedDate, selectedMode, selectedEventId]);
 
   // Pre-fill drafts & topic when date, mode, or records change
   useEffect(() => {
@@ -160,7 +226,10 @@ export default function StudyClassAttendancePanel({
         body: JSON.stringify({
           date: selectedDate,
           mode: selectedMode,
-          class_topic: classTopic.trim() || "Regular Study Kit Class",
+          event_id: mappedEvent ? mappedEvent.id : null,
+          event_title: mappedEvent ? mappedEvent.title : "",
+          event_day_label: mappedEvent ? mappedEventDayLabel : "",
+          class_topic: classTopic.trim() || (mappedEvent ? mappedEvent.title : "Regular Study Kit Class"),
           batch_name: batchName.trim(),
           beneficiary_id: stu.beneficiary_id,
           student_name: stu.student_name,
@@ -209,7 +278,10 @@ export default function StudyClassAttendancePanel({
         body: JSON.stringify({
           date: selectedDate,
           mode: selectedMode,
-          class_topic: classTopic.trim() || "Regular Study Kit Class",
+          event_id: mappedEvent ? mappedEvent.id : null,
+          event_title: mappedEvent ? mappedEvent.title : "",
+          event_day_label: mappedEvent ? mappedEventDayLabel : "",
+          class_topic: classTopic.trim() || (mappedEvent ? mappedEvent.title : "Regular Study Kit Class"),
           batch_name: batchName.trim(),
           entries,
         }),
@@ -269,10 +341,14 @@ export default function StudyClassAttendancePanel({
   const filteredHistory = useMemo(() => {
     return records.filter((r) => {
       if (historyModeFilter !== "ALL" && r.mode !== historyModeFilter) return false;
+      if (historyEventFilter === "NONE" && r.event_id) return false;
+      if (historyEventFilter !== "ALL" && historyEventFilter !== "NONE" && String(r.event_id ?? "") !== historyEventFilter) {
+        return false;
+      }
       if (historyMonthFilter && !String(r.date || "").startsWith(historyMonthFilter)) return false;
       return true;
     });
-  }, [records, historyModeFilter, historyMonthFilter]);
+  }, [records, historyModeFilter, historyEventFilter, historyMonthFilter]);
 
   const totalOnlineCount = records.filter((r) => r.mode === "Online").length;
   const totalOfflineCount = records.filter((r) => r.mode === "Offline").length;
@@ -316,7 +392,13 @@ export default function StudyClassAttendancePanel({
                 exportStudyAttendanceReportPDF(
                   studyStudents,
                   filteredHistory,
-                  `${historyMonthFilter || "All Dates"} | Mode: ${historyModeFilter}`
+                  `${historyMonthFilter || "All Dates"} | Mode: ${historyModeFilter} | Event: ${
+                    historyEventFilter === "ALL"
+                      ? "All Events"
+                      : historyEventFilter === "NONE"
+                      ? "General Classes"
+                      : eventsList.find((ev) => String(ev.id) === historyEventFilter)?.title || historyEventFilter
+                  }`
                 )
               }
               className="px-4 py-2.5 bg-red-650 hover:bg-red-700 text-white text-xs font-black rounded-xl cursor-pointer shadow"
@@ -432,6 +514,69 @@ export default function StudyClassAttendancePanel({
             />
           </div>
         </div>
+
+        {/* Event Mapping Row (Connect Beneficiary Attendance to Event & Day) */}
+        <div className="pt-3 border-t border-zinc-800/80 space-y-2.5">
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
+            <div className="md:col-span-6 space-y-1.5">
+              <label className="block text-[10px] font-black uppercase tracking-wider text-emerald-400">
+                🔗 Map Attendance to Event (Optional — Track Which Event &amp; Day)
+              </label>
+              <select
+                value={selectedEventId}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setSelectedEventId(val);
+                  if (!val && rosterScope === "event") {
+                    setRosterScope("studykit");
+                  }
+                }}
+                className="w-full px-3 py-2.5 bg-zinc-950 border border-zinc-800 rounded-xl text-xs text-white cursor-pointer"
+              >
+                <option value="">General Daily Class (Not tied to a specific Event)</option>
+                {eventsList.map((ev) => (
+                  <option key={ev.id} value={String(ev.id)}>
+                    📅 {ev.title} ({formatEventDate(ev.start_date)}
+                    {ev.end_date && ev.end_date !== ev.start_date ? ` → ${formatEventDate(ev.end_date)}` : ""})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {mappedEvent && (
+              <div className="md:col-span-6 flex flex-wrap items-center gap-2 text-[11px] bg-emerald-950/30 border border-emerald-500/30 px-3.5 py-2.5 rounded-xl">
+                <span className="font-black text-[#52c47c]">
+                  Mapped: {mappedEvent.title}
+                </span>
+                <span className="text-zinc-300">
+                  • Active Day: <strong className="text-white">{mappedEventDayLabel}</strong> ({formatEventDate(selectedDate)})
+                </span>
+              </div>
+            )}
+          </div>
+
+          {mappedEvent && mappedEventDates.length > 0 && (
+            <div className="flex overflow-x-auto gap-2 pb-1">
+              {mappedEventDates.map((d, idx) => {
+                const isSelected = d === selectedDate;
+                return (
+                  <button
+                    key={d}
+                    type="button"
+                    onClick={() => setSelectedDate(d)}
+                    className={`flex-shrink-0 px-3 py-1.5 rounded-xl text-[11px] font-bold border cursor-pointer transition-all ${
+                      isSelected
+                        ? "bg-[#1E4D2B] text-white border-[#52c47c] shadow"
+                        : "bg-zinc-950 text-zinc-300 border-zinc-800 hover:border-zinc-700"
+                    }`}
+                  >
+                    Day {idx + 1}: {formatEventDate(d)}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Attendance Marking Roster */}
@@ -447,14 +592,38 @@ export default function StudyClassAttendancePanel({
             />
             <button
               type="button"
-              onClick={() => setShowAllBeneficiaries((prev) => !prev)}
+              onClick={() => setRosterScope("studykit")}
               className={`px-3 py-2 rounded-xl text-[11px] font-bold border cursor-pointer ${
-                showAllBeneficiaries
+                rosterScope === "studykit"
+                  ? "bg-blue-500/20 text-blue-300 border-blue-500/40"
+                  : "bg-zinc-950 text-zinc-400 border-zinc-800"
+              }`}
+            >
+              📚 Study Kit Only
+            </button>
+            {mappedEvent && (
+              <button
+                type="button"
+                onClick={() => setRosterScope("event")}
+                className={`px-3 py-2 rounded-xl text-[11px] font-bold border cursor-pointer ${
+                  rosterScope === "event"
+                    ? "bg-emerald-500/20 text-[#52c47c] border-emerald-500/40"
+                    : "bg-zinc-950 text-zinc-400 border-zinc-800"
+                }`}
+              >
+                📅 Event Linked ({(mappedEvent.report?.beneficiary_ids || []).length})
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setRosterScope("all")}
+              className={`px-3 py-2 rounded-xl text-[11px] font-bold border cursor-pointer ${
+                rosterScope === "all"
                   ? "bg-amber-500/15 text-amber-300 border-amber-500/40"
                   : "bg-zinc-950 text-zinc-400 border-zinc-800"
               }`}
             >
-              {showAllBeneficiaries ? "Showing All Beneficiaries" : "Study Kit Beneficiaries Only"}
+              👥 All Beneficiaries ({allBeneficiaries.length})
             </button>
           </div>
 
@@ -560,6 +729,11 @@ export default function StudyClassAttendancePanel({
                       <span className="text-[#F3A61E]">
                         🏫 Offline: {offlinePres}/{offlineTot}
                       </span>
+                      {allStuRecs.some((r) => r.event_title) && (
+                        <span className="text-emerald-300">
+                          📅 Events Attended: {Array.from(new Set(allStuRecs.filter((r) => r.event_title && (r.status === "Present" || r.status === "Late")).map((r) => `${r.event_title}${r.event_day_label ? ` (${r.event_day_label})` : ""}`))).slice(0, 3).join(", ") || "0"}
+                        </span>
+                      )}
                     </div>
                   </div>
 
@@ -654,6 +828,19 @@ export default function StudyClassAttendancePanel({
               style={{ colorScheme: "dark" }}
               className="px-2.5 py-1.5 bg-zinc-950 border border-zinc-800 rounded-xl text-[11px] text-white [color-scheme:dark]"
             />
+            <select
+              value={historyEventFilter}
+              onChange={(e) => setHistoryEventFilter(e.target.value)}
+              className="px-2.5 py-1.5 bg-zinc-950 border border-zinc-800 rounded-xl text-[11px] text-white cursor-pointer"
+            >
+              <option value="ALL">All Events &amp; Classes</option>
+              <option value="NONE">General Classes Only</option>
+              {eventsList.map((ev) => (
+                <option key={ev.id} value={String(ev.id)}>
+                  📅 {ev.title}
+                </option>
+              ))}
+            </select>
             {historyMonthFilter && (
               <button
                 type="button"
@@ -680,6 +867,11 @@ export default function StudyClassAttendancePanel({
                 <div className="space-y-0.5">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-black text-white">{rec.student_name}</span>
+                    {rec.event_title && (
+                      <span className="px-2 py-0.5 rounded bg-emerald-500/15 text-[#52c47c] border border-emerald-500/30 text-[10px] font-black">
+                        📅 {rec.event_title}{rec.event_day_label ? ` • ${rec.event_day_label}` : ""}
+                      </span>
+                    )}
                     <span
                       className={`px-2 py-0.5 rounded text-[10px] font-black ${
                         rec.mode === "Online"

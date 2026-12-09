@@ -23,6 +23,12 @@ import {
   exportAllEventsSummaryPDF,
   exportEventAttendanceReportPDF,
 } from "@/lib/report-export";
+import {
+  StudyAttendanceRecord,
+  StudyAttendanceStatus,
+  StudyClassMode,
+  resolveStudyKitStudent,
+} from "@/lib/study-attendance";
 
 interface VolunteerOption {
   id: number;
@@ -74,6 +80,10 @@ export default function AdminEventsManagementPage() {
   const [beneficiaries, setBeneficiaries] = useState<ExportableBeneficiary[]>([]);
   const [causes, setCauses] = useState<any[]>([]);
   const [leaveRequests, setLeaveRequests] = useState<LeaveRequestRecord[]>([]);
+  const [studyAttendance, setStudyAttendance] = useState<StudyAttendanceRecord[]>([]);
+  const [benAttMode, setBenAttMode] = useState<StudyClassMode>("Offline");
+  const [markingBenKey, setMarkingBenKey] = useState<string | null>(null);
+  const [quickAddBenId, setQuickAddBenId] = useState<string>("");
 
   const [selectedEventId, setSelectedEventId] = useState<number | null>(null);
   const [selectedDate, setSelectedDate] = useState<string>("");
@@ -138,7 +148,7 @@ export default function AdminEventsManagementPage() {
 
   const loadAll = async (keepSelection = true) => {
     try {
-      const [evRes, attRes, volRes, hlRes, benRes, causeRes, leaveRes] = await Promise.all([
+      const [evRes, attRes, volRes, hlRes, benRes, causeRes, leaveRes, studyAttRes] = await Promise.all([
         fetch("/api/events", { cache: "no-store" }),
         fetch("/api/attendance", { cache: "no-store" }),
         fetch("/api/volunteer", { cache: "no-store" }),
@@ -146,6 +156,7 @@ export default function AdminEventsManagementPage() {
         fetch("/api/beneficiaries", { cache: "no-store" }),
         fetch("/api/causes", { cache: "no-store" }),
         fetch("/api/leave", { cache: "no-store" }),
+        fetch("/api/study-attendance", { cache: "no-store" }),
       ]);
 
       const evData = evRes.ok ? await evRes.json() : [];
@@ -155,6 +166,7 @@ export default function AdminEventsManagementPage() {
       const benData = benRes.ok ? await benRes.json() : [];
       const causeData = causeRes.ok ? await causeRes.json() : [];
       const leaveData = leaveRes.ok ? await leaveRes.json() : [];
+      const studyAttData = studyAttRes.ok ? await studyAttRes.json() : [];
 
       const loadedEvents: FoundationEvent[] = Array.isArray(evData) ? evData : [];
       setEvents(loadedEvents);
@@ -164,6 +176,7 @@ export default function AdminEventsManagementPage() {
       setBeneficiaries(Array.isArray(benData) ? benData : []);
       setCauses(Array.isArray(causeData) ? causeData : []);
       setLeaveRequests(Array.isArray(leaveData) ? leaveData : []);
+      setStudyAttendance(Array.isArray(studyAttData) ? studyAttData : []);
 
       if (loadedEvents.length > 0) {
         const target =
@@ -608,6 +621,50 @@ export default function AdminEventsManagementPage() {
     }
   };
 
+  const handleMarkEventBeneficiary = async (
+    rawBen: ExportableBeneficiary,
+    status: StudyAttendanceStatus
+  ) => {
+    if (!selectedEvent || !selectedDate) return;
+    const stu = resolveStudyKitStudent(rawBen);
+    const key = `${stu.beneficiary_id}-${benAttMode}`;
+    setMarkingBenKey(key);
+    const dates = enumerateEventDates(selectedEvent.start_date, selectedEvent.end_date);
+    const dayIdx = dates.indexOf(selectedDate);
+    const dayLabel = dayIdx !== -1 ? `Day ${dayIdx + 1}` : formatEventDate(selectedDate);
+    try {
+      const res = await fetch("/api/study-attendance", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          date: selectedDate,
+          mode: benAttMode,
+          event_id: selectedEvent.id,
+          event_title: selectedEvent.title,
+          event_day_label: dayLabel,
+          class_topic: selectedEvent.title,
+          beneficiary_id: stu.beneficiary_id,
+          student_name: stu.student_name,
+          guardian_name: stu.guardian_name,
+          phone: stu.phone,
+          cause_title: stu.cause_title,
+          status,
+        }),
+      });
+      const json = await res.json();
+      if (res.ok && json.success) {
+        notify(`${stu.student_name}: ${status} (${benAttMode} • ${dayLabel}) saved!`);
+        await loadAll(true);
+      } else {
+        notify(json.error || "Failed saving beneficiary attendance.");
+      }
+    } catch {
+      notify("Error saving beneficiary attendance.");
+    } finally {
+      setMarkingBenKey(null);
+    }
+  };
+
   const handleSaveEventReport = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedEvent) return;
@@ -916,6 +973,7 @@ export default function AdminEventsManagementPage() {
                             allEvents: events,
                             allBeneficiaries: beneficiaries,
                             leaveRequests,
+                            beneficiaryAttendance: studyAttendance,
                           })
                         }
                         className="px-4 py-2 bg-red-650 hover:bg-red-700 text-white text-xs font-black rounded-xl shadow cursor-pointer"
@@ -1301,6 +1359,177 @@ export default function AdminEventsManagementPage() {
                         className="w-full px-3 py-2 bg-zinc-900 border border-zinc-800 rounded-xl text-xs text-white focus:outline-none"
                       />
                     </form>
+
+                    {/* Beneficiaries Day-Wise Attendance Mapped to This Event */}
+                    {(() => {
+                      const eventBenRecs = studyAttendance.filter(
+                        (r) => Number(r.event_id) === Number(selectedEvent.id)
+                      );
+                      const linkedSet = new Set(
+                        (selectedEvent.report?.beneficiary_ids || []).map((id) => String(id))
+                      );
+                      const markedSet = new Set(eventBenRecs.map((r) => String(r.beneficiary_id)));
+                      const eventBeneficiaryRows = beneficiaries.filter(
+                        (b) => linkedSet.has(String(b.id)) || markedSet.has(String(b.id))
+                      );
+                      const unlinkedBeneficiaries = beneficiaries.filter(
+                        (b) => !linkedSet.has(String(b.id)) && !markedSet.has(String(b.id))
+                      );
+                      const dayIdx = selectedEventDates.indexOf(selectedDate);
+                      const dayLabel = dayIdx !== -1 ? `Day ${dayIdx + 1}` : formatEventDate(selectedDate);
+
+                      return (
+                        <div className="p-4 sm:p-5 rounded-2xl bg-blue-950/20 border border-blue-500/30 space-y-3.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div>
+                              <h4 className="text-xs font-black uppercase tracking-wider text-blue-300">
+                                🎓 Beneficiaries Day-Wise Attendance — {dayLabel} ({formatEventDate(selectedDate)})
+                              </h4>
+                              <p className="text-[11px] text-zinc-400 mt-0.5">
+                                Track which beneficiaries attended on each Day of &quot;{selectedEvent.title}&quot; (Offline or Online).
+                              </p>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <div className="flex rounded-xl overflow-hidden border border-zinc-700">
+                                {(["Offline", "Online"] as StudyClassMode[]).map((m) => (
+                                  <button
+                                    key={m}
+                                    type="button"
+                                    onClick={() => setBenAttMode(m)}
+                                    className={`px-2.5 py-1 text-[10px] font-black cursor-pointer ${
+                                      benAttMode === m
+                                        ? m === "Online"
+                                          ? "bg-blue-600 text-white"
+                                          : "bg-[#F3A61E] text-black"
+                                        : "bg-zinc-900 text-zinc-400"
+                                    }`}
+                                  >
+                                    {m === "Online" ? "💻 Online" : "🏫 Offline"}
+                                  </button>
+                                ))}
+                              </div>
+                              <a
+                                href={`/attendance?tab=study&event_id=${selectedEvent.id}`}
+                                className="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-[10px] font-black"
+                              >
+                                Full Study/Beneficiary Attendance ↗
+                              </a>
+                            </div>
+                          </div>
+
+                          {unlinkedBeneficiaries.length > 0 && (
+                            <div className="flex flex-wrap items-center gap-2 text-xs">
+                              <select
+                                value={quickAddBenId}
+                                onChange={(e) => setQuickAddBenId(e.target.value)}
+                                className="px-3 py-1.5 bg-zinc-950 border border-zinc-800 rounded-xl text-xs text-white max-w-xs"
+                              >
+                                <option value="">+ Quick mark any other beneficiary on {dayLabel}...</option>
+                                {unlinkedBeneficiaries.map((b) => {
+                                  const stu = resolveStudyKitStudent(b);
+                                  return (
+                                    <option key={String(b.id)} value={String(b.id)}>
+                                      {stu.student_name} ({stu.cause_title})
+                                    </option>
+                                  );
+                                })}
+                              </select>
+                              <button
+                                type="button"
+                                disabled={!quickAddBenId}
+                                onClick={() => {
+                                  const found = beneficiaries.find((b) => String(b.id) === quickAddBenId);
+                                  if (found) {
+                                    handleMarkEventBeneficiary(found, "Present");
+                                    setQuickAddBenId("");
+                                  }
+                                }}
+                                className="px-3 py-1.5 rounded-xl bg-[#1E4D2B] disabled:opacity-40 text-white text-[10px] font-black cursor-pointer"
+                              >
+                                Mark Present on {dayLabel}
+                              </button>
+                            </div>
+                          )}
+
+                          {eventBeneficiaryRows.length === 0 ? (
+                            <p className="text-xs text-zinc-400 italic">
+                              No beneficiaries linked or marked for this event yet. Link beneficiaries in the &quot;Event Report &amp; Causes&quot; tab or pick one from the dropdown above!
+                            </p>
+                          ) : (
+                            <div className="space-y-2">
+                              {eventBeneficiaryRows.map((b) => {
+                                const stu = resolveStudyKitStudent(b);
+                                const dayRec = eventBenRecs.find(
+                                  (r) =>
+                                    String(r.beneficiary_id) === String(b.id) &&
+                                    r.date === selectedDate &&
+                                    r.mode === benAttMode
+                                );
+                                const allDaysForBen = eventBenRecs.filter(
+                                  (r) => String(r.beneficiary_id) === String(b.id)
+                                );
+                                return (
+                                  <div
+                                    key={String(b.id)}
+                                    className="p-3 rounded-xl bg-zinc-950 border border-zinc-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+                                  >
+                                    <div className="space-y-1">
+                                      <div className="flex flex-wrap items-center gap-2">
+                                        <span className="font-bold text-white">{stu.student_name}</span>
+                                        <span className="px-2 py-0.5 rounded bg-blue-500/15 text-blue-300 text-[10px] font-bold">
+                                          {stu.cause_title}
+                                        </span>
+                                        {dayRec && (
+                                          <span className="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[10px] font-black">
+                                            {dayLabel}: {dayRec.status} ({dayRec.mode})
+                                          </span>
+                                        )}
+                                      </div>
+                                      <p className="text-[10px] text-zinc-400">
+                                        {allDaysForBen.length > 0
+                                          ? `Attended Logs: ${allDaysForBen
+                                              .map(
+                                                (d) =>
+                                                  `${d.event_day_label || formatEventDate(d.date)} [${d.mode}: ${d.status}]`
+                                              )
+                                              .join(" • ")}`
+                                          : "No days marked yet for this event."}
+                                      </p>
+                                    </div>
+                                    <div className="flex flex-wrap items-center gap-1 shrink-0">
+                                      {ATTENDANCE_STATUSES.map((st) => {
+                                        const active = dayRec?.status === st;
+                                        return (
+                                          <button
+                                            key={st}
+                                            type="button"
+                                            disabled={markingBenKey === `${stu.beneficiary_id}-${benAttMode}`}
+                                            onClick={() => handleMarkEventBeneficiary(b, st)}
+                                            className={`px-2 py-1 rounded-lg text-[10px] font-black border cursor-pointer ${
+                                              active
+                                                ? st === "Present"
+                                                  ? "bg-emerald-600 text-white border-emerald-400"
+                                                  : st === "Late"
+                                                  ? "bg-amber-500 text-black border-amber-400"
+                                                  : st === "Absent"
+                                                  ? "bg-red-600 text-white border-red-400"
+                                                  : "bg-blue-600 text-white border-blue-400"
+                                                : "bg-zinc-900 text-zinc-400 border-zinc-800 hover:text-white"
+                                            }`}
+                                          >
+                                            {st}
+                                          </button>
+                                        );
+                                      })}
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
                   </div>
                 ) : activePanel === "report" ? (
                   /* Event Report Builder + Connected Beneficiaries Registry */
@@ -1319,6 +1548,7 @@ export default function AdminEventsManagementPage() {
                             allEvents: events,
                             allBeneficiaries: beneficiaries,
                             leaveRequests,
+                            beneficiaryAttendance: studyAttendance,
                           })
                         }
                         className="px-4 py-2 bg-red-650 hover:bg-red-700 text-white text-xs font-black rounded-xl cursor-pointer"

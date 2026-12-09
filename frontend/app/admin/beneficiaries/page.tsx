@@ -10,6 +10,7 @@ import {
   exportBeneficiariesPDF,
   exportSingleBeneficiaryPDF,
 } from "@/lib/report-export";
+import { StudyAttendanceRecord } from "@/lib/study-attendance";
 
 export type CauseType = "women_care" | "birthday" | "studykit" | "food" | "other";
 
@@ -236,6 +237,7 @@ export default function AdminBeneficiariesPage() {
   const [beneficiaries, setBeneficiaries] = useState<Beneficiary[]>([]);
   const [causes, setCauses] = useState<any[]>(fallbackCauses);
   const [linkedEvents, setLinkedEvents] = useState<any[]>([]);
+  const [studyAttendanceRecords, setStudyAttendanceRecords] = useState<StudyAttendanceRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState("");
   const [activeTabFilter, setActiveTabFilter] = useState<string>("ALL");
@@ -324,6 +326,14 @@ export default function AdminBeneficiariesPage() {
         const dataEv = await resEv.json();
         if (Array.isArray(dataEv)) {
           setLinkedEvents(dataEv);
+        }
+      }
+
+      const resStudyAtt = await fetch("/api/study-attendance", { cache: "no-store", credentials: "include" });
+      if (resStudyAtt.ok) {
+        const dataStudyAtt = await resStudyAtt.json();
+        if (Array.isArray(dataStudyAtt)) {
+          setStudyAttendanceRecords(dataStudyAtt);
         }
       }
     } catch (err) {
@@ -1633,33 +1643,88 @@ export default function AdminBeneficiariesPage() {
                           Array.isArray(ev?.report?.beneficiary_ids) &&
                           ev.report.beneficiary_ids.some((bid: any) => String(bid) === String(viewing.id))
                         );
-                        if (evMatches.length === 0) return null;
+                        const myAttendanceLogs = studyAttendanceRecords.filter(
+                          (r) => String(r.beneficiary_id) === String(viewing.id)
+                        );
+                        if (evMatches.length === 0 && myAttendanceLogs.length === 0) return null;
                         return (
-                          <div>
-                            <h4 className="text-[10px] font-black text-[#1E4D2B] dark:text-[#52c47c] uppercase tracking-widest mb-2">
-                              Events Benefited In ({evMatches.length})
-                            </h4>
-                            <div className="space-y-1.5">
-                              {evMatches.map((ev) => (
-                                <div
-                                  key={ev.id}
-                                  className="px-3 py-2 rounded-xl bg-emerald-500/10 border border-emerald-500/25 flex flex-wrap items-center justify-between gap-2 text-xs"
-                                >
-                                  <div>
-                                    <span className="font-black text-gray-900 dark:text-white">📅 {ev.title}</span>
-                                    <span className="text-[10px] text-gray-500 dark:text-zinc-400 ml-2">
-                                      ({ev.category || "Event"} • {ev.start_date}
-                                      {ev.end_date && ev.end_date !== ev.start_date ? ` → ${ev.end_date}` : ""})
-                                    </span>
-                                  </div>
-                                  {Array.isArray(ev?.report?.causes_covered) && ev.report.causes_covered.length > 0 && (
-                                    <span className="text-[10px] font-bold text-[#1E4D2B] dark:text-[#52c47c]">
-                                      Causes: {ev.report.causes_covered.join(", ")}
-                                    </span>
-                                  )}
+                          <div className="space-y-4">
+                            {evMatches.length > 0 && (
+                              <div>
+                                <h4 className="text-[10px] font-black text-[#1E4D2B] dark:text-[#52c47c] uppercase tracking-widest mb-2">
+                                  Events Benefited In ({evMatches.length})
+                                </h4>
+                                <div className="space-y-1.5">
+                                  {evMatches.map((ev) => (
+                                    <div
+                                      key={ev.id}
+                                      className="px-3 py-2 rounded-xl bg-emerald-500/10 border border-emerald-500/25 flex flex-wrap items-center justify-between gap-2 text-xs"
+                                    >
+                                      <div>
+                                        <span className="font-black text-gray-900 dark:text-white">📅 {ev.title}</span>
+                                        <span className="text-[10px] text-gray-500 dark:text-zinc-400 ml-2">
+                                          ({ev.category || "Event"} • {ev.start_date}
+                                          {ev.end_date && ev.end_date !== ev.start_date ? ` → ${ev.end_date}` : ""})
+                                        </span>
+                                      </div>
+                                      {Array.isArray(ev?.report?.causes_covered) && ev.report.causes_covered.length > 0 && (
+                                        <span className="text-[10px] font-bold text-[#1E4D2B] dark:text-[#52c47c]">
+                                          Causes: {ev.report.causes_covered.join(", ")}
+                                        </span>
+                                      )}
+                                    </div>
+                                  ))}
                                 </div>
-                              ))}
-                            </div>
+                              </div>
+                            )}
+
+                            {myAttendanceLogs.length > 0 && (
+                              <div>
+                                <div className="flex items-center justify-between mb-2">
+                                  <h4 className="text-[10px] font-black text-blue-600 dark:text-blue-400 uppercase tracking-widest">
+                                    Event &amp; Class Attendance Logs ({myAttendanceLogs.length})
+                                  </h4>
+                                  <a
+                                    href="/attendance?tab=study"
+                                    className="text-[10px] font-bold text-blue-500 hover:underline"
+                                  >
+                                    Manage Attendance ↗
+                                  </a>
+                                </div>
+                                <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
+                                  {myAttendanceLogs.map((att) => (
+                                    <div
+                                      key={att.id}
+                                      className="px-3 py-2 rounded-xl bg-blue-500/10 border border-blue-500/25 flex flex-wrap items-center justify-between gap-2 text-xs"
+                                    >
+                                      <div>
+                                        <span className="font-black text-gray-900 dark:text-white">
+                                          {att.event_title
+                                            ? `📅 ${att.event_title}${att.event_day_label ? ` (${att.event_day_label})` : ""}`
+                                            : `📚 ${att.class_topic || "Study Kit Class"}`}
+                                        </span>
+                                        <span className="text-[10px] text-gray-500 dark:text-zinc-400 ml-2">
+                                          {att.date} • {att.mode === "Online" ? "💻 Online" : "🏫 Offline"}
+                                        </span>
+                                      </div>
+                                      <span
+                                        className={`px-2 py-0.5 rounded text-[10px] font-black ${
+                                          att.status === "Present"
+                                            ? "bg-emerald-500/20 text-emerald-700 dark:text-emerald-300"
+                                            : att.status === "Late"
+                                            ? "bg-amber-500/20 text-amber-700 dark:text-amber-300"
+                                            : att.status === "Excused"
+                                            ? "bg-blue-500/20 text-blue-700 dark:text-blue-300"
+                                            : "bg-red-500/20 text-red-700 dark:text-red-300"
+                                        }`}
+                                      >
+                                        {att.status}
+                                      </span>
+                                    </div>
+                                  ))}
+                                </div>
+                              </div>
+                            )}
                           </div>
                         );
                       })()}
