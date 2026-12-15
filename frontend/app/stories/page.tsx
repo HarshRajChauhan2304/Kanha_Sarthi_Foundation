@@ -71,7 +71,7 @@ export default function StoriesPage() {
       });
 
     // Fetch active stats cards configurations dynamically
-    fetch('/api/stats-cards')
+    fetch('/api/stats-cards', { cache: 'no-store' })
       .then(res => res.json())
       .then(data => {
         if (Array.isArray(data)) {

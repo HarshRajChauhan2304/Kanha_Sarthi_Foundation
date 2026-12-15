@@ -302,8 +302,8 @@ export default function Home() {
       .catch(err => console.error("Error loading page texts:", err));
 
     const fetchStatsAndDonations = () => {
-      // Fetch active stats cards configurations dynamically
-      fetch('/api/stats-cards')
+      // Fetch active stats cards configurations dynamically (Donations + Verified Beneficiaries)
+      fetch('/api/stats-cards', { cache: 'no-store' })
         .then(res => res.json())
         .then(data => {
           if (Array.isArray(data)) {

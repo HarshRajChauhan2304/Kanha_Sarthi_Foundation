@@ -223,6 +223,7 @@ export default function AdminPanelPage() {
   const [pageMedia, setPageMedia] = useState<PageMediaConfig[]>([]);
   const [pageTexts, setPageTexts] = useState<PageTextConfig[]>([]);
   const [statsCards, setStatsCards] = useState<any[]>([]);
+  const [statsBreakdown, setStatsBreakdown] = useState<any | null>(null);
   const [usersList, setUsersList] = useState<any[]>([]);
   const [userSearchQuery, setUserSearchQuery] = useState("");
   const [auditLogsList, setAuditLogsList] = useState<any[]>([]);
@@ -878,9 +879,15 @@ export default function AdminPanelPage() {
           setWhatsappCommunityLinkInput("");
         }
       } else if (activeTab === "StatsCards") {
-        const res = await fetch('/api/stats-cards', { cache: 'no-store' });
+        const res = await fetch('/api/stats-cards?details=1', { cache: 'no-store' });
         const data = await res.json();
-        setStatsCards(Array.isArray(data) ? data : []);
+        if (data && Array.isArray(data.cards)) {
+          setStatsCards(data.cards);
+          setStatsBreakdown(data.breakdown || null);
+        } else {
+          setStatsCards(Array.isArray(data) ? data : []);
+          setStatsBreakdown(null);
+        }
       } else if (activeTab === "RoleManagement" || activeTab === "Users") {
         try {
           const [userRes, rolesRes, volRes] = await Promise.all([
@@ -4277,7 +4284,67 @@ export default function AdminPanelPage() {
             )}
 
             {activeTab === "StatsCards" && (
-              <table className="min-w-full divide-y divide-zinc-800 text-left">
+              <div className="space-y-6">
+                {statsBreakdown && (
+                  <div className="p-5 sm:p-6 bg-zinc-900/50 border border-zinc-800 rounded-2xl text-left space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-800 pb-3">
+                      <div>
+                        <h3 className="text-sm font-black uppercase tracking-wider text-[#52c47c]">
+                          📊 Live Donations + Beneficiaries Stats Ribbon Mapping
+                        </h3>
+                        <p className="text-xs text-zinc-400 mt-0.5">
+                          Automatically calculated from confirmed Donations ({statsBreakdown.donations?.confirmedCount || 0}) and Admin-Verified Beneficiaries ({statsBreakdown.beneficiaries?.verifiedRecords || 0}).
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => fetchData()}
+                        className="px-4 py-2 bg-[#1E4D2B] hover:bg-[#15381E] text-white text-xs font-black rounded-xl cursor-pointer"
+                      >
+                        🔄 Recalculate Now
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                      <div className="p-3.5 rounded-xl bg-zinc-950/70 border border-zinc-800 space-y-1">
+                        <span className="text-[10px] font-black uppercase text-[#F3A61E] block">
+                          💳 From Donations ({statsBreakdown.donations?.confirmedCount || 0} Paid)
+                        </span>
+                        <p className="text-zinc-300">
+                          Raised: <strong>₹{Number(statsBreakdown.donations?.totalAmount || 0).toLocaleString('en-IN')}</strong> • Donors: <strong>{statsBreakdown.donations?.uniqueDonors || 0}</strong>
+                        </p>
+                        <p className="text-[11px] text-zinc-400">
+                          Meals: {statsBreakdown.donations?.meals || 0} • Study Kits: {statsBreakdown.donations?.studykit || 0} • Birthday: {statsBreakdown.donations?.birthday || 0} • Welfare: {statsBreakdown.donations?.lives || 0}
+                        </p>
+                      </div>
+                      <div className="p-3.5 rounded-xl bg-zinc-950/70 border border-zinc-800 space-y-1">
+                        <span className="text-[10px] font-black uppercase text-blue-300 block">
+                          🤝 From Verified Beneficiaries ({statsBreakdown.beneficiaries?.verifiedRecords || 0} Profiles)
+                        </span>
+                        <p className="text-zinc-300">
+                          People/Children Served: <strong>{statsBreakdown.beneficiaries?.verifiedPeopleCount || 0}</strong>
+                          {(statsBreakdown.beneficiaries?.pendingRecords || 0) > 0 && (
+                            <span className="text-amber-400 ml-1.5">(+{statsBreakdown.beneficiaries.pendingRecords} Pending)</span>
+                          )}
+                        </p>
+                        <p className="text-[11px] text-zinc-400">
+                          Food/Meals: {statsBreakdown.beneficiaries?.meals || 0} • Study Kits: {statsBreakdown.beneficiaries?.studykit || 0} • Birthday: {statsBreakdown.beneficiaries?.birthday || 0} • Women/Care: {statsBreakdown.beneficiaries?.generalLives || 0}
+                        </p>
+                      </div>
+                      <div className="p-3.5 rounded-xl bg-emerald-950/35 border border-emerald-500/35 space-y-1">
+                        <span className="text-[10px] font-black uppercase text-[#52c47c] block">
+                          ✅ Final Mapped Ribbon Output
+                        </span>
+                        <p className="text-white font-bold">
+                          Raised: ₹{Number(statsBreakdown.mapped?.raised || 0).toLocaleString('en-IN')} • Lives Impacted: {statsBreakdown.mapped?.lives || 0}
+                        </p>
+                        <p className="text-[11px] text-emerald-300">
+                          Meals: {statsBreakdown.mapped?.meals || 0} • Education/Study Kits: {statsBreakdown.mapped?.studykit || 0} • Birthday: {statsBreakdown.mapped?.birthday || 0}
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                )}
+                <table className="min-w-full divide-y divide-zinc-800 text-left">
                 <thead>
                   <tr className="bg-zinc-900/60 text-zinc-400 text-xs font-black uppercase tracking-wider">
                     <th className="px-6 py-4">Title / Label</th>
@@ -4321,6 +4388,7 @@ export default function AdminPanelPage() {
                   ))}
                 </tbody>
               </table>
+              </div>
             )}
 
             {activeTab === "Categories" && (

@@ -6,6 +6,7 @@ import { logAuditEvent } from '@/lib/audit-logger';
 import { getClientIp } from '@/lib/rate-limiter';
 import { requireAuth } from '@/lib/rbac';
 import { sendDonationNotificationEmails } from '@/lib/email';
+import { calculateAndSyncStatsCards } from '@/lib/stats-calculator';
 
 export const dynamic = 'force-dynamic';
 
@@ -59,126 +60,7 @@ function sanitizeReceiptDonation(d: any, isOwnerOrAdmin: boolean) {
 
 async function recalculateStatsCards(allDonations: any[]) {
   try {
-    let totalAmount = 0;
-    let totalBirthday = 0;
-    let totalMeals = 0;
-    let totalLives = 0;
-    let totalStudykit = 0;
-    const donorSet = new Set<string>();
-
-    allDonations.forEach((d) => {
-      if (d.payment_status && d.payment_status !== 'SUCCESS') return;
-
-      const clean = d.amount ? String(d.amount).replace(/[^\d.]/g, '') : '0';
-      const amt = parseFloat(clean) || 0;
-      totalAmount += amt;
-
-      if (d.name) {
-        donorSet.add(String(d.name).trim().toLowerCase());
-      }
-
-      let parsedBirthday = 0;
-      let parsedMeals = 0;
-      let parsedLives = 0;
-      let parsedStudykit = 0;
-      let hasMetaMetrics = false;
-
-      if (d.time && String(d.time).includes('|')) {
-        try {
-          const meta = JSON.parse(String(d.time).split('|')[1]);
-          if (meta) {
-            if (
-              meta.meals !== undefined ||
-              meta.lives !== undefined ||
-              meta.studykit !== undefined ||
-              meta.birthday !== undefined
-            ) {
-              parsedBirthday = meta.birthday || 0;
-              parsedMeals = meta.meals || 0;
-              parsedLives = meta.lives || 0;
-              parsedStudykit = meta.studykit || 0;
-              hasMetaMetrics = true;
-            }
-          }
-        } catch (_) {}
-      }
-
-      if (!hasMetaMetrics) {
-        const donationFor = (d.donation_for || '').toLowerCase();
-        if (donationFor.includes('birthday') || donationFor.includes('celebration') || donationFor.includes('anniversary')) {
-          parsedBirthday = amt;
-        }
-        if (
-          donationFor.includes('thali') ||
-          donationFor.includes('meals') ||
-          donationFor.includes('feed') ||
-          donationFor.includes('cows') ||
-          donationFor.includes('dogs') ||
-          donationFor.includes('chara') ||
-          donationFor.includes('fodder') ||
-          donationFor.includes('food')
-        ) {
-          parsedMeals = Math.round(amt / 30);
-        }
-        if (
-          donationFor.includes('study') ||
-          donationFor.includes('notebook') ||
-          (donationFor.includes('kit') && (donationFor.includes('study') || donationFor.includes('school') || donationFor.includes('education')))
-        ) {
-          parsedStudykit = Math.round(amt / 150);
-        }
-        if (
-          donationFor.includes('women') ||
-          donationFor.includes('hygiene') ||
-          donationFor.includes('menstrual') ||
-          donationFor.includes('pad') ||
-          donationFor.includes('girl') ||
-          donationFor.includes('child') ||
-          donationFor.includes('care') ||
-          donationFor.includes('water')
-        ) {
-          parsedLives = Math.round(amt / 50);
-        }
-      }
-
-      totalBirthday += parsedBirthday;
-      totalMeals += parsedMeals;
-      totalLives += parsedLives;
-      totalStudykit += parsedStudykit;
-    });
-
-    const totalImpacted = totalLives + totalBirthday + totalMeals + totalStudykit;
-
-    const statsFilePath = getFallbackPath('stats_cards.json');
-    let existingCards: any[] = [];
-    try {
-      if (fs.existsSync(statsFilePath)) {
-        existingCards = JSON.parse(fs.readFileSync(statsFilePath, 'utf-8'));
-      }
-    } catch (e) {}
-
-    if (Array.isArray(existingCards) && existingCards.length > 0) {
-      const updatedCards = existingCards.map((card) => {
-        switch (card.category) {
-          case 'raised':
-            return { ...card, base_value: totalAmount };
-          case 'donors':
-            return { ...card, base_value: donorSet.size };
-          case 'birthday':
-            return { ...card, base_value: totalBirthday };
-          case 'lives':
-            return { ...card, base_value: totalImpacted };
-          case 'meals':
-            return { ...card, base_value: totalMeals };
-          case 'studykit':
-            return { ...card, base_value: totalStudykit };
-          default:
-            return card;
-        }
-      });
-
-      fs.writeFileSync(statsFilePath, JSON.stringify(updatedCards, null, 2), 'utf-8');
-    }
+    await calculateAndSyncStatsCards({ donationsOverride: allDonations });
   } catch (statsErr) {
     console.error('Failed to update stats cards in verify endpoint:', statsErr);
   }

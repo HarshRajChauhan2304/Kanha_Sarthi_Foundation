@@ -14,6 +14,7 @@ import { resolveMemberAccess } from '@/lib/ngo-roles-server';
 import { logAuditEvent } from '@/lib/audit-logger';
 import { getClientIp } from '@/lib/rate-limiter';
 import { sanitizeString } from '@/lib/sanitize';
+import { calculateAndSyncStatsCards } from '@/lib/stats-calculator';
 
 export type BeneficiaryVerificationStatus = 'Pending' | 'Verified' | 'Rejected';
 
@@ -345,6 +346,8 @@ export async function POST(request: Request) {
       status: 'SUCCESS',
     });
 
+    await calculateAndSyncStatsCards().catch(() => {});
+
     return NextResponse.json({ success: result.success, item: result.item }, { status: 201 });
   } catch (error: any) {
     return NextResponse.json({ success: false, error: error.message }, { status: 500 });
@@ -443,6 +446,8 @@ export async function PUT(request: Request) {
       action: `Updated beneficiary #${id} (${verificationStatus})`,
       status: 'SUCCESS',
     });
+
+    await calculateAndSyncStatsCards().catch(() => {});
 
     return NextResponse.json({ success: result.success, item: result.item });
   } catch (error: any) {
@@ -548,6 +553,8 @@ export async function PATCH(request: Request) {
       status: 'SUCCESS',
     });
 
+    await calculateAndSyncStatsCards().catch(() => {});
+
     return NextResponse.json({ success: result.success, item: result.item });
   } catch (error: any) {
     return NextResponse.json({ success: false, error: error.message }, { status: 500 });
@@ -582,6 +589,8 @@ export async function DELETE(request: Request) {
       idOrKey: id,
       fallbackFile: 'beneficiaries.json',
     });
+
+    await calculateAndSyncStatsCards().catch(() => {});
 
     return NextResponse.json(result);
   } catch (error: any) {

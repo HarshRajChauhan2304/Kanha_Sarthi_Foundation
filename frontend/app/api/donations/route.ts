@@ -4,6 +4,7 @@ import fs from 'fs';
 import path from 'path';
 import { resilientDelete, resilientPost, resilientPut, getFallbackPath } from '@/lib/db-fallback';
 import { requireAuth } from '@/lib/rbac';
+import { calculateAndSyncStatsCards } from '@/lib/stats-calculator';
 
 
 export const dynamic = 'force-dynamic';
@@ -43,126 +44,10 @@ export async function GET(request: Request) {
           };
         });
 
-        // ---- Updated: Compute aggregated metrics and update static stats cards ----
-        let totalAmount = 0;
-        let totalBirthday = 0;
-        let totalMeals = 0;
-        let totalLives = 0;
-        let totalStudykit = 0;
-        const donorSet = new Set<string>();
-        // impacted lives = lives + birthday + meals + studykit
-        let totalImpacted = 0;
-
-        data.forEach(d => {
-          // amount
-          const clean = d.amount ? d.amount.replace(/[^\d.]/g, '') : '0';
-          const amt = parseFloat(clean) || 0;
-          totalAmount += amt;
-
-          // donor name
-          if (d.name) donorSet.add(d.name.trim().toLowerCase());
-
-          // Parse metadata if available
-          let parsedBirthday = 0;
-          let parsedMeals = 0;
-          let parsedLives = 0;
-          let parsedStudykit = 0;
-          let hasMetaMetrics = false;
-
-          if (d.time && d.time.includes('|')) {
-            try {
-              const meta = JSON.parse(d.time.split('|')[1]);
-              if (meta) {
-                // If the metadata contains at least one metric key, use it
-                if (meta.meals !== undefined || meta.lives !== undefined || meta.studykit !== undefined || meta.birthday !== undefined) {
-                  parsedBirthday = meta.birthday || 0;
-                  parsedMeals = meta.meals || 0;
-                  parsedLives = meta.lives || 0;
-                  parsedStudykit = meta.studykit || 0;
-                  hasMetaMetrics = true;
-                }
-              }
-            } catch (_) {}
-          }
-
-          // Fallback parsing if metadata metrics are missing (e.g. for direct database inserts or manual admin inserts)
-          if (!hasMetaMetrics) {
-            const donationFor = (d.donation_for || "").toLowerCase();
-            
-            // 1. Birthday Campaign
-            if (donationFor.includes("birthday") || donationFor.includes("celebration") || donationFor.includes("anniversary")) {
-              parsedBirthday = amt;
-            }
-            
-            // 2. Meals Served
-            if (donationFor.includes("thali") || donationFor.includes("meals") || donationFor.includes("feed") || 
-                donationFor.includes("cows") || donationFor.includes("dogs") || donationFor.includes("chara") || 
-                donationFor.includes("fodder") || donationFor.includes("food")) {
-              parsedMeals = Math.round(amt / 30);
-            }
-            
-            // 3. Study Kits
-            if (donationFor.includes("study") || donationFor.includes("notebook") || 
-                (donationFor.includes("kit") && (donationFor.includes("study") || donationFor.includes("school") || donationFor.includes("education")))) {
-              parsedStudykit = Math.round(amt / 150);
-            }
-            
-            // 4. Lives Impacted (General Welfare)
-            if (donationFor.includes("women") || donationFor.includes("hygiene") || donationFor.includes("menstrual") || 
-                donationFor.includes("pad") || donationFor.includes("girl") || donationFor.includes("child") || 
-                donationFor.includes("care") || donationFor.includes("water")) {
-              parsedLives = Math.round(amt / 50);
-            }
-          }
-
-          totalBirthday += parsedBirthday;
-          totalMeals += parsedMeals;
-          totalLives += parsedLives;
-          totalStudykit += parsedStudykit;
-        });
-
-        // Compute impacted lives
-        totalImpacted = totalLives + totalBirthday + totalMeals + totalStudykit;
-
-        // Load existing stats cards
-        const statsFilePath = getFallbackPath('stats_cards.json');
-        let existingCards: any[] = [];
-        try {
-          if (fs.existsSync(statsFilePath)) {
-            existingCards = JSON.parse(fs.readFileSync(statsFilePath, 'utf-8'));
-          }
-        } catch (e) { /* ignore */ }
-
-        // Update cards by category
-        const updatedCards = existingCards.map(card => {
-          switch (card.category) {
-            case 'raised':
-              return { ...card, base_value: totalAmount };
-            case 'donors':
-              return { ...card, base_value: donorSet.size };
-            case 'birthday':
-              return { ...card, base_value: totalBirthday };
-            case 'lives':
-              // impacted lives includes birthday, meals, and studykit contributions
-              return { ...card, base_value: totalImpacted };
-            case 'meals':
-              return { ...card, base_value: totalMeals };
-            case 'studykit':
-              return { ...card, base_value: totalStudykit };
-            default:
-              return card;
-          }
-        });
-
-        try {
-          const dir = path.dirname(statsFilePath);
-          if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-          fs.writeFileSync(statsFilePath, JSON.stringify(updatedCards, null, 2), 'utf-8');
-        } catch (e) { console.error('Failed to write stats cards:', e); }
-
         fs.mkdirSync(path.dirname(fallbackPath), { recursive: true });
         fs.writeFileSync(fallbackPath, JSON.stringify(mergedData, null, 2), 'utf-8');
         donations = mergedData;
+        await calculateAndSyncStatsCards({ donationsOverride: mergedData });
       } catch (syncErr) {
         console.error("Failed to sync database donations to fallback JSON:", syncErr);
         donations = data;

@@ -133,22 +133,18 @@ export default function DonateMonthlyPage() {
     }
   };
 
-  // Increase amount via stepper button (+)
+  // Increase amount via stepper button (+ ₹50 step: 100 -> 150 -> 200 -> 250...)
   const handleIncreaseAmount = () => {
-    let step = 100;
-    if (monthlyAmount >= 1000 && monthlyAmount < 5000) step = 500;
-    else if (monthlyAmount >= 5000) step = 1000;
-    const nextVal = (monthlyAmount || 0) + step;
+    const current = Number(monthlyAmount) || 0;
+    const nextVal = current + 50;
     setMonthlyAmount(nextVal);
     setMonthlyAmountInput(String(nextVal));
   };
 
-  // Decrease amount via stepper button (-)
+  // Decrease amount via stepper button (- ₹50 step, minimum ₹100)
   const handleDecreaseAmount = () => {
-    let step = 100;
-    if (monthlyAmount > 5000) step = 1000;
-    else if (monthlyAmount > 1000 && monthlyAmount <= 5000) step = 500;
-    const nextVal = Math.max(100, (monthlyAmount || 0) - step);
+    const current = Number(monthlyAmount) || 100;
+    const nextVal = Math.max(100, current - 50);
     setMonthlyAmount(nextVal);
     setMonthlyAmountInput(String(nextVal));
   };

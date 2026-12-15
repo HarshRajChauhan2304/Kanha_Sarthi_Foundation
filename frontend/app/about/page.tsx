@@ -143,7 +143,7 @@ export default function AboutPage() {
 
     const fetchStatsAndDonations = async () => {
       try {
-        const res = await fetch('/api/stats-cards');
+        const res = await fetch('/api/stats-cards', { cache: 'no-store' });
         if (res.ok && res.headers.get("content-type")?.includes("application/json")) {
           const data = await res.json();
           if (Array.isArray(data)) {
