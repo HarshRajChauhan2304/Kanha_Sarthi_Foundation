@@ -198,9 +198,9 @@ export async function GET(request: Request) {
     }
 
     // =========================================================================
-    // PATH A: UPI QR Code Manual Order Lookup (QR_KF_...)
+    // PATH A: UPI QR / Admin-Issued Manual Receipt Lookup (QR_KF_... or KSF-...)
     // =========================================================================
-    if (orderId.startsWith('QR_KF_')) {
+    if (orderId.startsWith('QR_KF_') || !orderId.startsWith('CF_KF_')) {
       let qrDonation: any = null;
 
       try {

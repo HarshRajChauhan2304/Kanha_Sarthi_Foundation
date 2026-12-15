@@ -359,6 +359,152 @@ export function exportDonationsPDF(
   doc.save(`Kanha_Sarthi_Donors_${getCleanFilenameStamp()}.pdf`);
 }
 
+export function exportSingleDonationReceiptPDF(d: {
+  id?: number | string;
+  receipt_id?: string;
+  name?: string;
+  email?: string;
+  phone?: string;
+  address?: string;
+  amount?: string;
+  donation_for?: string;
+  transaction_date?: string;
+  created_at?: string;
+  payment_method?: string;
+  payment_status?: string;
+  is_anonymous?: boolean;
+  printed_name?: string;
+  is_dedicated?: boolean;
+  dedicated_to?: string;
+  dedication_msg?: string;
+  time?: string;
+}): void {
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  const receiptId = stripNonAsciiForPdf(d.receipt_id || `KSF-80G-${d.id || Date.now()}`);
+  const txDate = stripNonAsciiForPdf(
+    d.transaction_date || formatShortDate(d.created_at) || formatShortDate(new Date().toISOString())
+  );
+  const amtNum = parseAmountNum(d.amount);
+  const amtText = `Rs. ${amtNum.toLocaleString('en-IN')}`;
+  const donorName = stripNonAsciiForPdf(d.is_anonymous ? 'Anonymous Supporter' : d.name || 'Valued Supporter');
+
+  let utr = '';
+  if (d.time && String(d.time).includes('|')) {
+    try {
+      const m = JSON.parse(String(d.time).split('|')[1]);
+      utr = m?.qr_payment?.utr_number || '';
+    } catch {}
+  }
+
+  // Header Banner
+  doc.setFillColor(30, 77, 43);
+  doc.rect(0, 0, 210, 34, 'F');
+  doc.setTextColor(255, 255, 255);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(17);
+  doc.text('KANHA SARTHI FOUNDATION', 14, 13);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9);
+  doc.text('Section 8 Registered NGO  |  Official 80G Donation Tax Receipt', 14, 20);
+  doc.text('Head Office: Greater Noida, U.P.  |  +91 82587765159  |  kanhasarthifoundation223@gmail.com', 14, 26.5);
+
+  // Gold Badge Strip
+  doc.setFillColor(243, 166, 30);
+  doc.rect(14, 39, 182, 10, 'F');
+  doc.setTextColor(0, 0, 0);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(10.5);
+  doc.text(`80G DONATION RECEIPT  -  RECEIPT NO: ${receiptId}`, 18, 45.5);
+
+  // Donor & Payment Metadata Table
+  autoTable(doc, {
+    startY: 54,
+    theme: 'grid',
+    head: [['DONOR DETAILS', 'TRANSACTION DETAILS']],
+    body: [[
+      [
+        `Name: ${donorName}`,
+        d.printed_name && !d.is_anonymous ? `Printed Name: ${stripNonAsciiForPdf(d.printed_name)}` : '',
+        d.email ? `Email: ${stripNonAsciiForPdf(d.email)}` : '',
+        d.phone ? `Phone: ${stripNonAsciiForPdf(d.phone)}` : '',
+        d.address ? `Address: ${stripNonAsciiForPdf(d.address)}` : '',
+      ].filter(Boolean).join('\n'),
+      [
+        `Receipt No: ${receiptId}`,
+        `Date: ${txDate}`,
+        `Payment Mode: ${stripNonAsciiForPdf(d.payment_method || 'Online / UPI')}`,
+        utr ? `UTR / Ref: ${stripNonAsciiForPdf(utr)}` : '',
+        `Status: ${stripNonAsciiForPdf(d.payment_status || 'SUCCESS')}`,
+      ].filter(Boolean).join('\n'),
+    ]],
+    styles: { fontSize: 9, cellPadding: 4, textColor: [30, 30, 30], valign: 'top' },
+    headStyles: { fillColor: [30, 77, 43], textColor: 255, fontStyle: 'bold', fontSize: 9.5 },
+  });
+
+  let nextY = ((doc as any).lastAutoTable?.finalY || 95) + 7;
+
+  if (d.is_dedicated && d.dedicated_to) {
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(9.5);
+    doc.setTextColor(30, 77, 43);
+    doc.text(`Dedicated / Honoree: ${stripNonAsciiForPdf(d.dedicated_to)}`, 14, nextY);
+    nextY += 5;
+    if (d.dedication_msg) {
+      doc.setFont('helvetica', 'italic');
+      doc.setTextColor(80, 80, 80);
+      doc.text(`"${stripNonAsciiForPdf(d.dedication_msg)}"`, 14, nextY);
+      nextY += 6;
+    }
+  }
+
+  // Causes Breakdown Table
+  const causes = String(d.donation_for || 'General Support')
+    .split(',')
+    .map((c) => c.trim())
+    .filter(Boolean);
+
+  autoTable(doc, {
+    startY: nextY,
+    head: [['S.No.', 'Sponsored Cause / Initiative', 'Amount']],
+    body: causes.map((cause, idx) => [
+      String(idx + 1),
+      stripNonAsciiForPdf(cause),
+      idx === 0 ? amtText : '-',
+    ]),
+    foot: [['', 'TOTAL CONTRIBUTION RECEIVED', amtText]],
+    styles: { fontSize: 9.5, cellPadding: 3.5, valign: 'middle' },
+    headStyles: { fillColor: [30, 77, 43], textColor: 255, fontStyle: 'bold' },
+    footStyles: { fillColor: [243, 166, 30], textColor: [0, 0, 0], fontStyle: 'bold', fontSize: 10 },
+    columnStyles: {
+      0: { cellWidth: 18 },
+      2: { halign: 'right', cellWidth: 45 },
+    },
+  });
+
+  const signY = ((doc as any).lastAutoTable?.finalY || nextY + 35) + 18;
+  doc.setDrawColor(200, 200, 200);
+  doc.line(14, signY, 196, signY);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.5);
+  doc.setTextColor(90, 90, 90);
+  doc.text(
+    '* Eligible for 50% tax deduction under Section 80G of the Income Tax Act (subject to applicable norms).',
+    14,
+    signY + 7
+  );
+  doc.text('This is an official computer-generated receipt issued by Kanha Sarthi Foundation.', 14, signY + 12.5);
+
+  doc.setFont('helvetica', 'bold');
+  doc.setTextColor(30, 77, 43);
+  doc.text('Authorized Signatory', 162, signY + 22);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8);
+  doc.text('Kanha Sarthi Foundation', 160, signY + 27);
+
+  const safeReceipt = receiptId.replace(/[^a-zA-Z0-9_-]+/g, '_') || 'Receipt';
+  doc.save(`KSF_80G_Receipt_${safeReceipt}.pdf`);
+}
+
 // ======================= VOLUNTEER IDENTITY CARD PDF EXPORT (ADMIN / ISSUED) =======================
 
 export interface VolunteerIdCardExportData {

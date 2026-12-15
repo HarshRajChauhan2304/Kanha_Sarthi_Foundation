@@ -7,6 +7,7 @@ import causesDataFallback from "@/data/causes.json";
 import { verifyServerSession } from "@/lib/session";
 import { memberHasPermission } from "@/lib/ngo-roles";
 import { exportDonationsPDF } from "@/lib/report-export";
+import DonationReceiptModal from "@/components/DonationReceiptModal";
 
 interface Donation {
   id: number;
@@ -57,6 +58,33 @@ export default function AdminDonations() {
   const [expandedId, setExpandedId] = useState<number | null>(null);
   const [editing, setEditing] = useState<Donation | null>(null);
   const [showForm, setShowForm] = useState(false);
+  const [receiptDonation, setReceiptDonation] = useState<any | null>(null);
+  const [generatingReceiptId, setGeneratingReceiptId] = useState<number | string | null>(null);
+
+  const handleOpenDonationReceipt = async (donationItem: any) => {
+    setGeneratingReceiptId(donationItem.id);
+    try {
+      const res = await fetch('/api/admin/donations/receipt', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ id: donationItem.id }),
+      });
+      const data = await res.json();
+      if (res.ok && data.success && data.donation) {
+        setDonations((prev) =>
+          prev.map((row: any) => (String(row.id) === String(donationItem.id) ? { ...row, ...data.donation } : row))
+        );
+        setReceiptDonation(data.donation);
+      } else {
+        setReceiptDonation(donationItem);
+      }
+    } catch {
+      setReceiptDonation(donationItem);
+    } finally {
+      setGeneratingReceiptId(null);
+    }
+  };
 
   // Volunteer Assignment Modal states
   const [isAssignModalOpen, setIsAssignModalOpen] = useState(false);
@@ -904,6 +932,14 @@ export default function AdminDonations() {
                           </button>
                         )}
                         <button
+                          type="button"
+                          disabled={generatingReceiptId === d.id}
+                          onClick={() => handleOpenDonationReceipt(d)}
+                          className="text-xs font-black text-[#F3A61E] hover:underline cursor-pointer disabled:opacity-50"
+                        >
+                          {generatingReceiptId === d.id ? '...' : '🧾 Receipt'}
+                        </button>
+                        <button
                            onClick={() => setExpandedId(isExpanded ? null : d.id)}
                            className="text-xs font-bold text-gray-400 hover:text-gray-800 dark:hover:text-white transition-colors cursor-pointer"
                         >
@@ -1130,6 +1166,19 @@ export default function AdminDonations() {
           </div>
         )}
       </AnimatePresence>
+
+      {/* Admin 80G Donation Receipt Generator Modal */}
+      <DonationReceiptModal
+        donation={receiptDonation}
+        onClose={() => setReceiptDonation(null)}
+        onReceiptUpdated={(updated) => {
+          setReceiptDonation(updated);
+          setDonations((prev) =>
+            prev.map((row: any) => (String(row.id) === String(updated.id) ? { ...row, ...updated } : row))
+          );
+        }}
+        onNotify={(msg) => alert(msg)}
+      />
 
     </div>
   );

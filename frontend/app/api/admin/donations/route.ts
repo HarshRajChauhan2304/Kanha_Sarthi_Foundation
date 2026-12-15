@@ -90,6 +90,18 @@ export async function POST(request: Request) {
     
     const meta = { meals: body.meals || 0, studykit: body.studykit || 0 };
     const timeMeta = `${body.time || "Just now"}|${JSON.stringify(meta)}`;
+    const generatedReceiptId =
+      body.receipt_id && String(body.receipt_id).trim()
+        ? String(body.receipt_id).trim()
+        : `KSF-80G-${Date.now().toString().slice(-8)}`;
+    const generatedTxDate =
+      body.transaction_date && String(body.transaction_date).trim()
+        ? String(body.transaction_date).trim()
+        : new Date().toLocaleDateString('en-IN', {
+            day: 'numeric',
+            month: 'long',
+            year: 'numeric',
+          });
     const result = await resilientPost({
       table: 'donations',
       fallbackFile: 'donations.json',
@@ -117,8 +129,8 @@ export async function POST(request: Request) {
         is_dedicated: !!body.is_dedicated,
         dedicated_to: body.dedicated_to || "",
         dedication_msg: body.dedication_msg || "",
-        receipt_id: body.receipt_id || "",
-        transaction_date: body.transaction_date || "",
+        receipt_id: generatedReceiptId,
+        transaction_date: generatedTxDate,
         payment_method: body.payment_method || "UPI",
         payment_status: body.payment_status || "SUCCESS",
         meals: body.meals || 0,

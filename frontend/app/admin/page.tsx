@@ -4,6 +4,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { createSession, clearAllSessions, isSessionExpired, verifyServerSession } from '@/lib/session';
 import causesDataFallback from '@/data/causes.json';
 import { exportDonationsPDF } from '@/lib/report-export';
+import DonationReceiptModal from '@/components/DonationReceiptModal';
 import {
   NGO_PERMISSION_OPTIONS,
   NgoPermission,
@@ -350,6 +351,35 @@ export default function AdminPanelPage() {
   const [reportMonth, setReportMonth] = useState((new Date().getMonth() + 1).toString());
   const [reportYear, setReportYear] = useState(new Date().getFullYear().toString());
   const [isReportOpen, setIsReportOpen] = useState(false);
+
+  // Admin Donation Receipt Generator Modal states
+  const [receiptDonation, setReceiptDonation] = useState<any | null>(null);
+  const [generatingReceiptId, setGeneratingReceiptId] = useState<number | string | null>(null);
+
+  const handleOpenDonationReceipt = async (donationItem: any) => {
+    setGeneratingReceiptId(donationItem.id);
+    try {
+      const res = await fetch('/api/admin/donations/receipt', {
+        method: 'POST',
+        headers: getAdminAuthHeaders(),
+        credentials: 'include',
+        body: JSON.stringify({ id: donationItem.id }),
+      });
+      const data = await res.json();
+      if (res.ok && data.success && data.donation) {
+        setDonations((prev) =>
+          prev.map((row: any) => (String(row.id) === String(donationItem.id) ? { ...row, ...data.donation } : row))
+        );
+        setReceiptDonation(data.donation);
+      } else {
+        setReceiptDonation(donationItem);
+      }
+    } catch {
+      setReceiptDonation(donationItem);
+    } finally {
+      setGeneratingReceiptId(null);
+    }
+  };
 
   // Highlights database lists
   const [directors, setDirectors] = useState<HighlightItem[]>([]);
@@ -3388,6 +3418,15 @@ export default function AdminPanelPage() {
                                   {verifyingDonationId === d.id ? '...' : '✓ Verify QR'}
                                 </button>
                               )}
+                              <button
+                                type="button"
+                                disabled={generatingReceiptId === d.id}
+                                onClick={() => handleOpenDonationReceipt(d)}
+                                className="px-3 py-1 bg-[#F3A61E] hover:bg-[#d68f12] text-black rounded text-xs font-black cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                                title="Generate / Download Donor 80G Receipt"
+                              >
+                                {generatingReceiptId === d.id ? '...' : '🧾 Receipt'}
+                              </button>
                               <button onClick={() => openEditModal(d)} className="px-3 py-1 border border-zinc-700 rounded text-xs text-zinc-300 cursor-pointer">Edit</button>
                               <button onClick={() => handleDelete(d.id)} className="px-3 py-1 bg-red-650/15 border border-red-900/40 rounded text-xs text-red-400 cursor-pointer">Delete</button>
                             </div>
@@ -8947,37 +8986,6 @@ export default function AdminPanelPage() {
 
                 {/* Signature Area */}
                 <div className="mt-16 pt-8 border-t border-zinc-150 flex justify-between items-center text-xs">
-                  <p className="text-zinc-450">System Verified Document • No signature required</p>
-                  <div className="text-right w-48">
-                    <div className="border-b border-zinc-800 h-10 w-full mb-2"></div>
-                    <p className="font-bold text-zinc-800 uppercase text-[10px] tracking-wider">Authorized Officer</p>
-                    <p className="text-[9px] text-zinc-500">Kanha Sarthi Foundation</p>
-                  </div>
-                </div>
-
-              </div>
-            </motion.div>
-          </div>
-        )}
-      </AnimatePresence>
-
-      {/* View Task Submission Proof Modal for Admin */}
-      <AnimatePresence>
-        {isViewProofModalOpen && viewingTaskProof && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-4 backdrop-blur-sm">
-            <div className="fixed inset-0" onClick={() => setIsViewProofModalOpen(false)} />
-
-            <motion.div
-              initial={{ scale: 0.95, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              exit={{ scale: 0.95, opacity: 0 }}
-              className="bg-zinc-900 border border-zinc-800/80 w-full max-w-xl rounded-3xl overflow-hidden shadow-2xl relative z-10 p-8 max-h-[90vh] overflow-y-auto text-left"
-            >
-              <h2 className="text-xl sm:text-2xl font-black text-white mb-2">Volunteer Submission Proof</h2>
-              <p className="text-xs text-zinc-400 mb-6 font-medium">Completed task details & records for: <strong className="text-[#F3A61E]">{viewingTaskProof.task_title}</strong></p>
-
-              <div className="space-y-4">
-                <div className="grid grid-cols-3 gap-4 bg-zinc-955/60 p-4 rounded-2xl border border-zinc-800/80">
                   <div>
                     <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-wider">Budget Assigned</label>
                     <p className="text-sm font-extrabold text-white mt-1">₹{viewingTaskProof.assigned_money || 0}</p>
@@ -9925,6 +9933,19 @@ export default function AdminPanelPage() {
           </div>
         </div>
       )}
+
+      {/* Admin 80G Donation Receipt Generator Modal */}
+      <DonationReceiptModal
+        donation={receiptDonation}
+        onClose={() => setReceiptDonation(null)}
+        onReceiptUpdated={(updated) => {
+          setReceiptDonation(updated);
+          setDonations((prev) =>
+            prev.map((row: any) => (String(row.id) === String(updated.id) ? { ...row, ...updated } : row))
+          );
+        }}
+        onNotify={(msg) => triggerAlert(msg)}
+      />
 
     </div>
   );
