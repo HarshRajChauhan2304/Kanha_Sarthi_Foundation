@@ -1,10 +1,9 @@
 import { NextResponse } from 'next/server';
-import { supabase, supabaseAdmin } from '@/lib/supabase';
 import fs from 'fs';
 import path from 'path';
 import { resilientDelete, resilientPost, resilientPut, getFallbackPath } from '@/lib/db-fallback';
 import { requireAuth } from '@/lib/rbac';
-import { calculateAndSyncStatsCards } from '@/lib/stats-calculator';
+import { calculateAndSyncStatsCards, loadMergedDonations } from '@/lib/stats-calculator';
 
 
 export const dynamic = 'force-dynamic';
@@ -14,60 +13,15 @@ export async function GET(request: Request) {
   const auth = await requireAuth(request, ['admin', 'user', 'volunteer']);
   const isAdmin = auth.authorized && auth.user?.role === 'admin';
   const callerEmail = auth.authorized ? auth.user?.email?.trim().toLowerCase() : '';
-  let donations: any[] = [];
-  let useFallback = false;
+  const donations: any[] = await loadMergedDonations();
 
   try {
-    const { data, error } = await supabaseAdmin
-      .from('donations')
-      .select('*')
-      .order('id', { ascending: true });
+    const fallbackPath = getFallbackPath('donations.json');
+    fs.mkdirSync(path.dirname(fallbackPath), { recursive: true });
+    fs.writeFileSync(fallbackPath, JSON.stringify(donations, null, 2), 'utf-8');
+  } catch {}
 
-    if (error || !data) {
-      useFallback = true;
-    } else {
-      // Sync DB state to fallback JSON file while preserving local address updates
-      try {
-        const fallbackPath = getFallbackPath('donations.json');
-        let localData: any[] = [];
-        if (fs.existsSync(fallbackPath)) {
-          try {
-            localData = JSON.parse(fs.readFileSync(fallbackPath, 'utf-8'));
-          } catch (e) {}
-        }
-
-        const mergedData = data.map((dbItem: any) => {
-          const localItem = Array.isArray(localData) ? localData.find((l: any) => String(l.id) === String(dbItem.id)) : null;
-          return {
-            ...dbItem,
-            address: dbItem.address !== undefined && dbItem.address !== null ? dbItem.address : (localItem?.address || "")
-          };
-        });
-
-        fs.mkdirSync(path.dirname(fallbackPath), { recursive: true });
-        fs.writeFileSync(fallbackPath, JSON.stringify(mergedData, null, 2), 'utf-8');
-        donations = mergedData;
-        await calculateAndSyncStatsCards({ donationsOverride: mergedData });
-      } catch (syncErr) {
-        console.error("Failed to sync database donations to fallback JSON:", syncErr);
-        donations = data;
-      }
-    }
-  } catch (err) {
-    useFallback = true;
-  }
-
-  if (useFallback) {
-    try {
-      const fallbackPath = getFallbackPath('donations.json');
-      if (fs.existsSync(fallbackPath)) {
-        const fileContent = fs.readFileSync(fallbackPath, 'utf-8');
-        donations = JSON.parse(fileContent);
-      }
-    } catch (e) {
-      console.error("Failed to read donations fallback JSON:", e);
-    }
-  }
+  await calculateAndSyncStatsCards({ donationsOverride: donations }).catch(() => {});
 
   const responseDonations = isAdmin
     ? donations
@@ -151,6 +105,8 @@ export async function POST(request: Request) {
       }
     });
 
+    await calculateAndSyncStatsCards().catch(() => {});
+
     return NextResponse.json(result);
   } catch (error: any) {
     return NextResponse.json({ success: false, error: error.message }, { status: 500 });
@@ -201,6 +157,8 @@ export async function PUT(request: Request) {
       }
     });
 
+    await calculateAndSyncStatsCards().catch(() => {});
+
     return NextResponse.json(result);
   } catch (error: any) {
     return NextResponse.json({ success: false, error: error.message }, { status: 500 });
@@ -235,6 +193,8 @@ export async function DELETE(request: Request) {
       idOrKey: id,
       fallbackFile: 'donations.json'
     });
+
+    await calculateAndSyncStatsCards().catch(() => {});
 
     return NextResponse.json(result);
   } catch (error: any) {

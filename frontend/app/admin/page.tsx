@@ -351,6 +351,7 @@ export default function AdminPanelPage() {
   const [reportEndDate, setReportEndDate] = useState("");
   const [reportMonth, setReportMonth] = useState((new Date().getMonth() + 1).toString());
   const [reportYear, setReportYear] = useState(new Date().getFullYear().toString());
+  const [donationStatusFilter, setDonationStatusFilter] = useState<"CONFIRMED" | "PENDING" | "ALL">("CONFIRMED");
   const [isReportOpen, setIsReportOpen] = useState(false);
 
   // Admin Donation Receipt Generator Modal states
@@ -656,8 +657,18 @@ export default function AdminPanelPage() {
     return () => { active = false; };
   }, []);
 
-  const handleExportDonationsReport = () => {
-    const list = donations.filter((d) => {
+  const isDonationConfirmed = (d: any) => {
+    const st = String(d?.payment_status || "").trim().toUpperCase();
+    if (!st) return true;
+    return st === "SUCCESS" || st === "PAID" || st === "COMPLETED" || st === "VERIFIED" || st === "APPROVED";
+  };
+
+  const getFilteredReportDonations = (statusMode: "CONFIRMED" | "PENDING" | "ALL" = donationStatusFilter) => {
+    return donations.filter((d) => {
+      const confirmed = isDonationConfirmed(d);
+      if (statusMode === "CONFIRMED" && !confirmed) return false;
+      if (statusMode === "PENDING" && confirmed) return false;
+
       const dDate = d.created_at ? new Date(d.created_at) : new Date();
       if (reportFilterType === "date") {
         if (reportStartDate) {
@@ -678,12 +689,22 @@ export default function AdminPanelPage() {
       if (reportYear && dYear !== parseInt(reportYear, 10)) return false;
       return true;
     });
-    const scope =
+  };
+
+  const handleExportDonationsReport = () => {
+    const list = getFilteredReportDonations(donationStatusFilter);
+    const scopeDate =
       reportFilterType === "date"
         ? `Period: ${reportStartDate || "All"} to ${reportEndDate || "Today"}`
         : `Month: ${new Date(2020, parseInt(reportMonth, 10) - 1).toLocaleString("default", { month: "long" })} ${reportYear}`;
+    const scopeStatus =
+      donationStatusFilter === "CONFIRMED"
+        ? "Confirmed Paid Only"
+        : donationStatusFilter === "PENDING"
+        ? "Pending / Verify QR Only"
+        : "All Transactions";
 
-    exportDonationsPDF(list, scope);
+    exportDonationsPDF(list, `${scopeDate} | ${scopeStatus}`);
   };
 
   // Fetch Helper
@@ -3175,32 +3196,52 @@ export default function AdminPanelPage() {
             )}
 
             {activeTab === "Donations" && (() => {
-              const filteredReportDonations = donations.filter(d => {
-                const dDate = d.created_at ? new Date(d.created_at) : new Date();
-
-                if (reportFilterType === "date") {
-                  if (reportStartDate) {
-                    const start = new Date(reportStartDate);
-                    start.setHours(0, 0, 0, 0);
-                    if (dDate < start) return false;
-                  }
-                  if (reportEndDate) {
-                    const end = new Date(reportEndDate);
-                    end.setHours(23, 59, 59, 999);
-                    if (dDate > end) return false;
-                  }
-                  return true;
-                } else {
-                  const dMonth = dDate.getMonth() + 1;
-                  const dYear = dDate.getFullYear();
-                  if (reportMonth && dMonth !== parseInt(reportMonth, 10)) return false;
-                  if (reportYear && dYear !== parseInt(reportYear, 10)) return false;
-                  return true;
-                }
-              });
+              const filteredReportDonations = getFilteredReportDonations(donationStatusFilter);
+              const confirmedDonationsAll = donations.filter(isDonationConfirmed);
+              const pendingDonationsAll = donations.filter((d) => !isDonationConfirmed(d));
+              const parseAmt = (d: any) => parseFloat(String(d?.amount || "0").replace(/[^0-9.]/g, "")) || 0;
+              const confirmedTotalAmt = confirmedDonationsAll.reduce((s, d) => s + parseAmt(d), 0);
+              const pendingTotalAmt = pendingDonationsAll.reduce((s, d) => s + parseAmt(d), 0);
+              const filteredTotalAmt = filteredReportDonations.reduce((s, d) => s + parseAmt(d), 0);
 
               return (
                 <div className="space-y-6">
+                  {/* Live Donations vs Stats Ribbon Reconciliation Banner */}
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-left">
+                    <div className="p-4 rounded-2xl bg-emerald-950/30 border border-emerald-500/35">
+                      <span className="text-[10px] font-black uppercase text-emerald-300 block">
+                        ✅ Confirmed Paid (Matches Stats Ribbon)
+                      </span>
+                      <span className="text-2xl font-black text-[#52c47c] mt-1 block">
+                        ₹{confirmedTotalAmt.toLocaleString("en-IN")}
+                      </span>
+                      <span className="text-[11px] text-zinc-400">
+                        {confirmedDonationsAll.length} verified / paid donations
+                      </span>
+                    </div>
+                    <div className="p-4 rounded-2xl bg-amber-950/30 border border-amber-500/35">
+                      <span className="text-[10px] font-black uppercase text-amber-300 block">
+                        ⏳ Pending / Verify QR (Excluded from Ribbon)
+                      </span>
+                      <span className="text-2xl font-black text-[#F3A61E] mt-1 block">
+                        ₹{pendingTotalAmt.toLocaleString("en-IN")}
+                      </span>
+                      <span className="text-[11px] text-zinc-400">
+                        {pendingDonationsAll.length} unpaid or unverified QR orders
+                      </span>
+                    </div>
+                    <div className="p-4 rounded-2xl bg-zinc-900/60 border border-zinc-800">
+                      <span className="text-[10px] font-black uppercase text-zinc-400 block">
+                        📊 Current Report Total
+                      </span>
+                      <span className="text-2xl font-black text-white mt-1 block">
+                        ₹{filteredTotalAmt.toLocaleString("en-IN")}
+                      </span>
+                      <span className="text-[11px] text-zinc-400">
+                        {filteredReportDonations.length} records in active filter
+                      </span>
+                    </div>
+                  </div>
                   {/* Premium Callout to full Dashboard */}
                   <div className="bg-gradient-to-r from-emerald-950/30 to-zinc-900/50 border border-emerald-500/20 p-6 rounded-3xl flex flex-col md:flex-row md:items-center justify-between gap-6 shadow-xl">
                     <div className="space-y-2 text-left">
@@ -3297,6 +3338,30 @@ export default function AdminPanelPage() {
                           </div>
                         </>
                       )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      <span className="text-[10px] font-black uppercase text-zinc-400 mr-1">
+                        Payment Status Filter:
+                      </span>
+                      {([
+                        { id: "CONFIRMED", label: `✅ Confirmed Paid (${confirmedDonationsAll.length})` },
+                        { id: "PENDING", label: `⏳ Pending / Verify QR (${pendingDonationsAll.length})` },
+                        { id: "ALL", label: `All Rows (${donations.length})` },
+                      ] as const).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setDonationStatusFilter(opt.id)}
+                          className={`px-3 py-1.5 rounded-xl text-xs font-black border cursor-pointer ${
+                            donationStatusFilter === opt.id
+                              ? "bg-[#1E4D2B] text-white border-[#52c47c]"
+                              : "bg-zinc-950 text-zinc-400 border-zinc-800 hover:text-white"
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
                     </div>
 
                     <div className="flex flex-col sm:flex-row flex-wrap gap-3 pt-2">
@@ -8948,28 +9013,7 @@ export default function AdminPanelPage() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-zinc-200">
-                    {donations.filter(d => {
-                      const dDate = d.created_at ? new Date(d.created_at) : new Date();
-                      if (reportFilterType === "date") {
-                        if (reportStartDate) {
-                          const start = new Date(reportStartDate);
-                          start.setHours(0, 0, 0, 0);
-                          if (dDate < start) return false;
-                        }
-                        if (reportEndDate) {
-                          const end = new Date(reportEndDate);
-                          end.setHours(23, 59, 59, 999);
-                          if (dDate > end) return false;
-                        }
-                        return true;
-                      } else {
-                        const dMonth = dDate.getMonth() + 1;
-                        const dYear = dDate.getFullYear();
-                        if (reportMonth && dMonth !== parseInt(reportMonth, 10)) return false;
-                        if (reportYear && dYear !== parseInt(reportYear, 10)) return false;
-                        return true;
-                      }
-                    }).map((d, index) => {
+                    {getFilteredReportDonations(donationStatusFilter).map((d, index) => {
                       const amtStr = d.amount.replace(/[^0-9.]/g, "");
                       const parsedAmt = parseFloat(amtStr) || 0;
                       return (
@@ -8998,53 +9042,11 @@ export default function AdminPanelPage() {
                   <div className="w-64 text-right space-y-2">
                     <div className="flex justify-between text-xs text-zinc-600 font-bold">
                       <span>Total Contributions:</span>
-                      <span>{donations.filter(d => {
-                        const dDate = d.created_at ? new Date(d.created_at) : new Date();
-                        if (reportFilterType === "date") {
-                          if (reportStartDate) {
-                            const start = new Date(reportStartDate);
-                            start.setHours(0, 0, 0, 0);
-                            if (dDate < start) return false;
-                          }
-                          if (reportEndDate) {
-                            const end = new Date(reportEndDate);
-                            end.setHours(23, 59, 59, 999);
-                            if (dDate > end) return false;
-                          }
-                          return true;
-                        } else {
-                          const dMonth = dDate.getMonth() + 1;
-                          const dYear = dDate.getFullYear();
-                          if (reportMonth && dMonth !== parseInt(reportMonth, 10)) return false;
-                          if (reportYear && dYear !== parseInt(reportYear, 10)) return false;
-                          return true;
-                        }
-                      }).length} records</span>
+                      <span>{getFilteredReportDonations(donationStatusFilter).length} records</span>
                     </div>
                     <div className="flex justify-between text-sm font-black border-t border-dashed border-zinc-400 pt-2 text-zinc-900">
                       <span>Total Collections:</span>
-                      <span>₹{donations.filter(d => {
-                        const dDate = d.created_at ? new Date(d.created_at) : new Date();
-                        if (reportFilterType === "date") {
-                          if (reportStartDate) {
-                            const start = new Date(reportStartDate);
-                            start.setHours(0, 0, 0, 0);
-                            if (dDate < start) return false;
-                          }
-                          if (reportEndDate) {
-                            const end = new Date(reportEndDate);
-                            end.setHours(23, 59, 59, 999);
-                            if (dDate > end) return false;
-                          }
-                          return true;
-                        } else {
-                          const dMonth = dDate.getMonth() + 1;
-                          const dYear = dDate.getFullYear();
-                          if (reportMonth && dMonth !== parseInt(reportMonth, 10)) return false;
-                          if (reportYear && dYear !== parseInt(reportYear, 10)) return false;
-                          return true;
-                        }
-                      }).reduce((sum, d) => {
+                      <span>₹{getFilteredReportDonations(donationStatusFilter).reduce((sum, d) => {
                         const amtStr = d.amount.replace(/[^0-9.]/g, "");
                         return sum + (parseFloat(amtStr) || 0);
                       }, 0).toLocaleString('en-IN')}</span>

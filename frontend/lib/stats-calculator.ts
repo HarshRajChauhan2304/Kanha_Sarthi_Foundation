@@ -61,11 +61,21 @@ function mergeById(primary: any[], secondary: any[]): any[] {
   return Array.from(map.values());
 }
 
-async function loadDonations(overrideDonations?: any[]): Promise<any[]> {
+export function isConfirmedDonation(d: any): boolean {
+  if (!d) return false;
+  const st = String(d.payment_status || '').trim().toUpperCase();
+  if (!st) return true;
+  return st === 'SUCCESS' || st === 'PAID' || st === 'COMPLETED' || st === 'VERIFIED' || st === 'APPROVED';
+}
+
+export async function loadMergedDonations(overrideDonations?: any[]): Promise<any[]> {
   if (Array.isArray(overrideDonations)) return overrideDonations;
   let dbRows: any[] = [];
   try {
-    const { data, error } = await supabaseAdmin.from('donations').select('*');
+    const { data, error } = await supabaseAdmin
+      .from('donations')
+      .select('*')
+      .order('id', { ascending: true });
     if (!error && Array.isArray(data)) dbRows = data;
   } catch {}
   const resRows = await getResilientData<any[]>('donations.json', []);
@@ -88,7 +98,7 @@ export async function calculateAndSyncStatsCards(options?: {
   beneficiariesOverride?: any[];
 }): Promise<{ cards: any[]; breakdown: StatsRibbonBreakdown }> {
   const [donations, beneficiaries, events, cards] = await Promise.all([
-    loadDonations(options?.donationsOverride),
+    loadMergedDonations(options?.donationsOverride),
     loadBeneficiaries(options?.beneficiariesOverride),
     getResilientData<any[]>('events.json', []),
     getResilientData<any[]>('stats_cards.json', []),
@@ -118,8 +128,7 @@ export async function calculateAndSyncStatsCards(options?: {
   const donorKeys = new Set<string>();
 
   for (const d of donations) {
-    if (!d) continue;
-    if (d.payment_status && String(d.payment_status).toUpperCase() !== 'SUCCESS') continue;
+    if (!isConfirmedDonation(d)) continue;
 
     confirmedDonationCount += 1;
     const clean = d.amount ? String(d.amount).replace(/[^\d.]/g, '') : '0';

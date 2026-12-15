@@ -1,11 +1,10 @@
 import { NextResponse } from 'next/server';
-import { supabase, supabaseAdmin } from '@/lib/supabase';
 import fs from 'fs';
 import path from 'path';
 import { resilientDelete, resilientPost, resilientPut, getFallbackPath } from '@/lib/db-fallback';
 import { requireAuth } from '@/lib/rbac';
 import { resolveMemberAccess } from '@/lib/ngo-roles-server';
-import { calculateAndSyncStatsCards } from '@/lib/stats-calculator';
+import { calculateAndSyncStatsCards, loadMergedDonations } from '@/lib/stats-calculator';
 
 export const dynamic = 'force-dynamic';
 
@@ -19,59 +18,12 @@ export async function GET(request: Request) {
   if (!access.isAdmin && !access.hasPermission('view_donations')) {
     return NextResponse.json({ success: false, error: 'Forbidden: Donations view access required.' }, { status: 403 });
   }
-  let donations: any[] = [];
-  let useFallback = false;
-
+  const donations = await loadMergedDonations();
   try {
-    const { data, error } = await supabaseAdmin
-      .from('donations')
-      .select('*')
-      .order('id', { ascending: true });
-
-    if (error || !data) {
-      useFallback = true;
-    } else {
-      // Sync DB state to fallback JSON file while preserving local address updates
-      try {
-        const fallbackPath = getFallbackPath('donations.json');
-        let localData: any[] = [];
-        if (fs.existsSync(fallbackPath)) {
-          try {
-            localData = JSON.parse(fs.readFileSync(fallbackPath, 'utf-8'));
-          } catch (e) {}
-        }
-
-        const mergedData = data.map((dbItem: any) => {
-          const localItem = Array.isArray(localData) ? localData.find((l: any) => String(l.id) === String(dbItem.id)) : null;
-          return {
-            ...dbItem,
-            address: dbItem.address !== undefined && dbItem.address !== null ? dbItem.address : (localItem?.address || "")
-          };
-        });
-
-        fs.mkdirSync(path.dirname(fallbackPath), { recursive: true });
-        fs.writeFileSync(fallbackPath, JSON.stringify(mergedData, null, 2), 'utf-8');
-        donations = mergedData;
-      } catch (syncErr) {
-        console.error("Failed to sync database donations to fallback JSON:", syncErr);
-        donations = data;
-      }
-    }
-  } catch (err) {
-    useFallback = true;
-  }
-
-  if (useFallback) {
-    try {
-      const fallbackPath = getFallbackPath('donations.json');
-      if (fs.existsSync(fallbackPath)) {
-        const fileContent = fs.readFileSync(fallbackPath, 'utf-8');
-        donations = JSON.parse(fileContent);
-      }
-    } catch (e) {
-      console.error("Failed to read donations fallback JSON:", e);
-    }
-  }
+    const fallbackPath = getFallbackPath('donations.json');
+    fs.mkdirSync(path.dirname(fallbackPath), { recursive: true });
+    fs.writeFileSync(fallbackPath, JSON.stringify(donations, null, 2), 'utf-8');
+  } catch {}
 
   return NextResponse.json(donations, {
     headers: {
