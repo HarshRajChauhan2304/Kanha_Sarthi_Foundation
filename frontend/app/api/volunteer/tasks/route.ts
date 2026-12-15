@@ -33,6 +33,7 @@ const saveLocalTasks = (tasks: any[]) => {
 const TASK_META_KEYS = [
   'donor_name',
   'donor_email',
+  'donor_phone',
   'donation_id',
   'cause',
   'quantity',
@@ -41,6 +42,11 @@ const TASK_META_KEYS = [
   'premium_file',
   'beneficiary_name',
   'admin_verified',
+  'is_monthly_reminder',
+  'monthly_schedule_id',
+  'renewal_day',
+  'start_date',
+  'next_due_date',
 ] as const;
 
 // Helper to decode metadata from task_description

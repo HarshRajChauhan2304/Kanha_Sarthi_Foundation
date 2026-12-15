@@ -1,8 +1,16 @@
 import { NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabase';
-import fs from 'fs';
-import { getFallbackPath } from '@/lib/db-fallback';
+import { getResilientData } from '@/lib/db-fallback';
 import { requireAuth } from '@/lib/rbac';
+import {
+  MonthlyScheduleRecord,
+  buildMonthlyDonorWhatsAppUrl,
+  getIstTodayStr,
+  getMonthlyCycleInfo,
+  isMonthlyDonationRecord,
+  normalizeStartDateFromDonation,
+  parseTimeMetaSafe,
+} from '@/lib/monthly-subscriptions';
 
 // Safely load nodemailer if available
 let nodemailer: any = null;
@@ -56,13 +64,11 @@ export async function POST(request: Request) {
 
 async function handleMonthlyReminders() {
   try {
-    const istDateStr = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
-    const istDay = parseInt(istDateStr.split('-')[2], 10);
-    const localDay = new Date().getDate();
-    const todayDay = istDay;
+    const istDateStr = getIstTodayStr();
+    const todayDay = parseInt(istDateStr.split('-')[2], 10);
     const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || 'https://kanha-foundation.org';
 
-    // 1. Fetch donations
+    // 1. Fetch donations from Supabase + resilient fallback
     let allDonations: any[] = [];
     try {
       const { data } = await supabaseAdmin.from('donations').select('*');
@@ -70,68 +76,72 @@ async function handleMonthlyReminders() {
     } catch (_) {}
 
     try {
-      const fallbackPath = getFallbackPath('donations.json');
-      if (fs.existsSync(fallbackPath)) {
-        const local = JSON.parse(fs.readFileSync(fallbackPath, 'utf-8'));
-        if (Array.isArray(local)) {
-          local.forEach((ld: any) => {
-            if (!allDonations.some(d => String(d.id) === String(ld.id))) {
-              allDonations.push(ld);
-            }
-          });
-        }
+      const local = await getResilientData<any[]>('donations.json', []);
+      if (Array.isArray(local)) {
+        local.forEach((ld: any) => {
+          if (!allDonations.some(d => String(d.id) === String(ld.id))) {
+            allDonations.push(ld);
+          }
+        });
       }
     } catch (_) {}
 
-    // 2. Filter monthly donations
+    const storedSchedules = await getResilientData<MonthlyScheduleRecord[]>('monthly_schedules.json', []);
+    const storedByDonationId = new Map<string, MonthlyScheduleRecord>();
+    if (Array.isArray(storedSchedules)) {
+      storedSchedules.forEach((s) => {
+        if (s?.donation_id !== undefined && s.donation_id !== null) {
+          storedByDonationId.set(String(s.donation_id), s);
+        }
+      });
+    }
+
+    // 2. Filter monthly donations due today (using user-selected start_date / renewalDay)
     const monthlyDonorsDue: any[] = [];
     const processedKeys = new Set<string>();
 
     allDonations.forEach((d) => {
-      const title = (d.donation_for || d.title || '').toLowerCase();
-      const isMonthly = title.includes('monthly') || title.includes('recurring') || title.includes('subscription');
+      if (!isMonthlyDonationRecord(d)) return;
 
-      if (!isMonthly) return;
+      const stored = storedByDonationId.get(String(d.id));
+      const meta = parseTimeMetaSafe(d.time);
+      const startDate = stored?.start_date || normalizeStartDateFromDonation(d);
+      const renewalDayMeta = stored?.renewal_day || Number(meta?.monthly_schedule?.renewalDay) || null;
+      const cycle = getMonthlyCycleInfo(startDate, renewalDayMeta);
 
-      // Determine day of the month from created_at or transaction_date
-      let donationDay: number | null = null;
-      if (d.created_at) {
-        const dt = new Date(d.created_at);
-        if (!isNaN(dt.getTime())) {
-          donationDay = dt.getDate();
-        }
-      }
-      if (!donationDay && d.transaction_date) {
-        const match = d.transaction_date.match(/\b([1-9]|[12][0-9]|3[01])\b/);
-        if (match) donationDay = parseInt(match[1], 10);
-      }
-
-      // If renewal day matches today's day of month (in IST or local time)
-      if (donationDay === istDay || donationDay === localDay) {
-        const donorKey = `${(d.email || '').toLowerCase()}_${(d.phone || '').replace(/[^0-9]/g, '')}`;
+      if (cycle.isDueToday) {
+        const donorKey = `${(d.email || '').toLowerCase()}_${(d.phone || '').replace(/[^0-9]/g, '')}_${cycle.renewalDay}`;
         if (!processedKeys.has(donorKey)) {
           processedKeys.add(donorKey);
 
-          const donorName = d.name || 'Valued Supporter';
-          const donorPhone = (d.phone || d.marketing_phone || '').replace(/[^0-9]/g, '');
-          const donorEmail = (d.email || d.marketing_email || '').trim().toLowerCase();
-          const amount = d.amount || '₹500';
+          const donorName = stored?.donor_name || d.name || 'Valued Supporter';
+          const donorPhone = stored?.donor_phone || (d.phone || d.marketing_phone || '').replace(/[^0-9]/g, '');
+          const donorEmail = (stored?.donor_email || d.email || d.marketing_email || '').trim().toLowerCase();
+          const amount = stored?.amount || d.amount || '₹500';
+          const cause = stored?.cause || d.donation_for || 'Monthly Giving Subscription';
 
-          const waMessage = `🌸 *Namaste ${donorName} ji!* 🌸%0A%0AToday is your *Monthly Donation Renewal Day* (${todayDay}th) for *Kanha Sarthi Foundation*.%0A%0A🙏 Your recurring gift of *${amount}* ensures continuous education and nutritious meals for innocent children in need.%0A%0A👉 *Renew your monthly gift securely here:*%0A${siteUrl}/donate-monthly%0A%0AWith deep gratitude,%0AKanha Sarthi Foundation Team%0AContact/WhatsApp: +91 82587 765159`;
-
-          const waLink = donorPhone 
-            ? `https://api.whatsapp.com/send?phone=${donorPhone}&text=${waMessage}`
-            : `https://api.whatsapp.com/send?phone=9182587765159&text=${waMessage}`;
+          const waLink = buildMonthlyDonorWhatsAppUrl({
+            donorName,
+            donorPhone,
+            amount,
+            cause,
+            renewalDay: cycle.renewalDay,
+            nextDueDate: cycle.nextDueDate,
+            siteUrl,
+          });
 
           monthlyDonorsDue.push({
             id: d.id,
             name: donorName,
             email: donorEmail,
             phone: donorPhone,
-            amount: amount,
-            cause: d.donation_for || 'Monthly Giving Subscription',
-            renewalDay: donationDay,
-            waLink: waLink
+            amount,
+            cause,
+            startDate: cycle.startDate,
+            renewalDay: cycle.renewalDay,
+            nextDueDate: cycle.nextDueDate,
+            assignedVolunteerName: stored?.assigned_volunteer_name || '',
+            waLink,
           });
         }
       }

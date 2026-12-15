@@ -124,7 +124,7 @@ interface VolunteerTask {
   admin_verified?: boolean;
 }
 
-type TabType = "Causes" | "SpotlightCampaign" | "FestivalPopup" | "Reviews" | "Blogs" | "Stories" | "DetailedStories" | "SuccessStories" | "Donations" | "PaymentSettings" | "Beneficiaries" | "Highlights" | "Users" | "Applications" | "Tasks" | "AssignTask" | "PageMedia" | "PageTexts" | "StatsCards" | "Categories" | "RoleManagement" | "AuditLogs" | "Navbar" | "Footer" | "AdminProfile" | "StarVolunteers" | "ContactInfo" | "ContactSubmissions" | "WhatsAppCommunity" | "DonateMonthly" | "Reminders";
+type TabType = "Causes" | "SpotlightCampaign" | "FestivalPopup" | "Reviews" | "Blogs" | "Stories" | "DetailedStories" | "SuccessStories" | "Donations" | "PaymentSettings" | "Beneficiaries" | "Highlights" | "Users" | "Applications" | "Tasks" | "AssignTask" | "PageMedia" | "PageTexts" | "StatsCards" | "Categories" | "RoleManagement" | "AuditLogs" | "Navbar" | "Footer" | "AdminProfile" | "StarVolunteers" | "ContactInfo" | "ContactSubmissions" | "WhatsAppCommunity" | "DonateMonthly" | "MonthlySubscriptions" | "Reminders";
 type AuthMode = "signin" | "signup" | "forgot";
 
 const KEY_MAP: Record<string, { title: string; type: string }> = {
@@ -268,6 +268,16 @@ export default function AdminPanelPage() {
   const [birthdaysList, setBirthdaysList] = useState<any[]>([]);
   const [monthlyDonorsDueList, setMonthlyDonorsDueList] = useState<any[]>([]);
   const [remindersLoading, setRemindersLoading] = useState(false);
+
+  // Dedicated Monthly Subscriptions & Volunteer WhatsApp Assignment states
+  const [monthlySchedules, setMonthlySchedules] = useState<any[]>([]);
+  const [monthlySchedulesLoading, setMonthlySchedulesLoading] = useState(false);
+  const [monthlyFilterMode, setMonthlyFilterMode] = useState<"ALL" | "DUE_TODAY" | "NEXT_7">("ALL");
+  const [monthlyFilterDay, setMonthlyFilterDay] = useState<string>("ALL");
+  const [monthlySearch, setMonthlySearch] = useState<string>("");
+  const [assigningVolMap, setAssigningVolMap] = useState<Record<string, string>>({});
+  const [editingScheduleDateMap, setEditingScheduleDateMap] = useState<Record<string, string>>({});
+  const [savingMonthlyActionId, setSavingMonthlyActionId] = useState<string | null>(null);
 
   // Task form fields states
   const [taskFormVolunteerId, setTaskFormVolunteerId] = useState<string>("");
@@ -701,6 +711,17 @@ export default function AdminPanelPage() {
         console.error("Error loading tasks for notification check:", taskNotifyErr);
       }
 
+      // Fetch monthly donor schedules always so Due Today badge & Monthly Donors tab stay current
+      try {
+        const msRes = await fetch('/api/monthly-schedules', { cache: 'no-store', credentials: 'include' });
+        const msData = await msRes.json();
+        if (msData.success && Array.isArray(msData.schedules)) {
+          setMonthlySchedules(msData.schedules);
+        }
+      } catch (msErr) {
+        console.error("Error loading monthly donor schedules:", msErr);
+      }
+
       if (activeTab === "Causes") {
         const res = await fetch('/api/causes', { cache: 'no-store' });
         const data = await res.json();
@@ -917,6 +938,19 @@ export default function AdminPanelPage() {
           console.error("Error loading reminders:", err);
         } finally {
           setRemindersLoading(false);
+        }
+      } else if (activeTab === "MonthlySubscriptions") {
+        try {
+          setMonthlySchedulesLoading(true);
+          const msRes = await fetch('/api/monthly-schedules', { cache: 'no-store', credentials: 'include' });
+          const msData = await msRes.json();
+          if (msData.success && Array.isArray(msData.schedules)) {
+            setMonthlySchedules(msData.schedules);
+          }
+        } catch (err) {
+          console.error("Error loading monthly donor schedules:", err);
+        } finally {
+          setMonthlySchedulesLoading(false);
         }
       } else if (activeTab === "AuditLogs") {
         try {
@@ -2673,7 +2707,7 @@ export default function AdminPanelPage() {
                 </span>
               </div>
             </div>
-            {activeTab !== "Applications" && activeTab !== "ContactSubmissions" && activeTab !== "Navbar" && activeTab !== "Footer" && activeTab !== "AdminProfile" && activeTab !== "SpotlightCampaign" && activeTab !== "FestivalPopup" && activeTab !== "DonateMonthly" && activeTab !== "Reminders" && (
+            {activeTab !== "Applications" && activeTab !== "ContactSubmissions" && activeTab !== "Navbar" && activeTab !== "Footer" && activeTab !== "AdminProfile" && activeTab !== "SpotlightCampaign" && activeTab !== "FestivalPopup" && activeTab !== "DonateMonthly" && activeTab !== "MonthlySubscriptions" && activeTab !== "Reminders" && (
               <button
                 onClick={openAddModal}
                 className="px-5 py-2.5 bg-[#1E4D2B] hover:bg-[#15381E] text-white text-xs font-black uppercase tracking-wider rounded-full transition-all cursor-pointer flex items-center gap-2 border border-emerald-800/40"
@@ -2752,11 +2786,14 @@ export default function AdminPanelPage() {
 
         {/* Tab Selection Row */}
         <div className="flex border-b border-zinc-900 gap-1.5 mb-10 overflow-x-auto pb-2 scrollbar-none">
-          {(["Causes", "SpotlightCampaign", "FestivalPopup", "DonateMonthly", "Reminders", "Users", "Applications", "Tasks", "StarVolunteers", "Reviews", "Blogs", "Stories", "DetailedStories", "SuccessStories", "Donations", "PaymentSettings", "Beneficiaries", "Highlights", "ContactInfo", "ContactSubmissions", "PageMedia", "PageTexts", "StatsCards", "Categories", "RoleManagement", "AuditLogs", "Navbar", "Footer", "WhatsAppCommunity", "AdminProfile"] as TabType[]).map((tab) => {
+          {(["Causes", "SpotlightCampaign", "FestivalPopup", "DonateMonthly", "MonthlySubscriptions", "Reminders", "Users", "Applications", "Tasks", "StarVolunteers", "Reviews", "Blogs", "Stories", "DetailedStories", "SuccessStories", "Donations", "PaymentSettings", "Beneficiaries", "Highlights", "ContactInfo", "ContactSubmissions", "PageMedia", "PageTexts", "StatsCards", "Categories", "RoleManagement", "AuditLogs", "Navbar", "Footer", "WhatsAppCommunity", "AdminProfile"] as TabType[]).map((tab) => {
             const isTabActive = activeTab === tab;
             const pendingCount = tab === "Applications" ? volApps.filter(a => a.status === "Pending" || !a.status).length : 0;
             const pendingBenCount = tab === "Beneficiaries"
               ? beneficiariesList.filter((b: any) => (b.verification_status || (b.is_verified ? "Verified" : "Pending")) === "Pending").length
+              : 0;
+            const monthlyDueCount = tab === "MonthlySubscriptions"
+              ? monthlySchedules.filter((s: any) => s.is_due_today && !s.notified_today).length
               : 0;
             const usersCount = tab === "Users" ? usersList.filter(u => u.role === "user" || !u.role).length : 0;
             return (
@@ -2769,7 +2806,7 @@ export default function AdminPanelPage() {
                   }`}
               >
                 <span>
-                  {tab === "Users" ? "👤 Registered Users" : tab === "SpotlightCampaign" ? "⭐ Spotlight Campaign" : tab === "FestivalPopup" ? "🎉 Festival Popup" : tab === "DonateMonthly" ? "💳 Donate Monthly" : tab === "Reminders" ? "🎂 Birthdays & Renewals" : tab === "StarVolunteers" ? "Star Volunteers" : tab === "Applications" ? "Volunteer Apps" : tab === "PageMedia" ? "Page Banners & Media" : tab === "PageTexts" ? "Page Layout Texts" : tab === "StatsCards" ? "Stats Ribbon" : tab === "RoleManagement" ? "Role Manager" : tab === "AuditLogs" ? "🛡️ Security & Audit Logs" : tab === "PaymentSettings" ? "📱 Payment & QR" : tab === "Navbar" ? "Navbar Config" : tab === "Footer" ? "Footer Config" : tab === "AdminProfile" ? "My Profile" : tab === "DetailedStories" ? "Detailed Stories" : tab === "SuccessStories" ? "Success Stories" : tab === "ContactInfo" ? "Contact Info Cards" : tab === "ContactSubmissions" ? "Contact Messages" : tab === "WhatsAppCommunity" ? "WhatsApp Community" : tab === "Beneficiaries" ? "Beneficiaries (Underprivileged)" : tab}
+                  {tab === "Users" ? "👤 Registered Users" : tab === "SpotlightCampaign" ? "⭐ Spotlight Campaign" : tab === "FestivalPopup" ? "🎉 Festival Popup" : tab === "DonateMonthly" ? "💳 Donate Monthly" : tab === "MonthlySubscriptions" ? "🔁 Monthly Donors & Dates" : tab === "Reminders" ? "🎂 Birthdays & Renewals" : tab === "StarVolunteers" ? "Star Volunteers" : tab === "Applications" ? "Volunteer Apps" : tab === "PageMedia" ? "Page Banners & Media" : tab === "PageTexts" ? "Page Layout Texts" : tab === "StatsCards" ? "Stats Ribbon" : tab === "RoleManagement" ? "Role Manager" : tab === "AuditLogs" ? "🛡️ Security & Audit Logs" : tab === "PaymentSettings" ? "📱 Payment & QR" : tab === "Navbar" ? "Navbar Config" : tab === "Footer" ? "Footer Config" : tab === "AdminProfile" ? "My Profile" : tab === "DetailedStories" ? "Detailed Stories" : tab === "SuccessStories" ? "Success Stories" : tab === "ContactInfo" ? "Contact Info Cards" : tab === "ContactSubmissions" ? "Contact Messages" : tab === "WhatsAppCommunity" ? "WhatsApp Community" : tab === "Beneficiaries" ? "Beneficiaries (Underprivileged)" : tab}
                 </span>
                 {pendingCount > 0 && (
                   <span className="px-2 py-0.5 bg-red-650 text-white text-[9px] font-black rounded-full shadow-sm animate-bounce">
@@ -2779,6 +2816,11 @@ export default function AdminPanelPage() {
                 {pendingBenCount > 0 && (
                   <span className="px-2 py-0.5 bg-amber-500 text-black text-[9px] font-black rounded-full shadow-sm">
                     {pendingBenCount} Verify
+                  </span>
+                )}
+                {monthlyDueCount > 0 && (
+                  <span className="px-2 py-0.5 bg-emerald-500 text-black text-[9px] font-black rounded-full shadow-sm animate-pulse">
+                    {monthlyDueCount} Due
                   </span>
                 )}
                 {tab === "Users" && usersCount > 0 && (
@@ -6670,6 +6712,362 @@ export default function AdminPanelPage() {
                       {isMonthlySaving ? "Saving..." : "Save Category Settings 💾"}
                     </button>
                   </div>
+                </div>
+              );
+            })()}
+
+            {/* Dedicated Monthly Donors & Dates Tracker Tab */}
+            {activeTab === "MonthlySubscriptions" && (() => {
+              const approvedVols = volApps.filter((v: any) => v.status === "Approved");
+              const dueTodayCount = monthlySchedules.filter((s: any) => s.is_due_today).length;
+              const dueNext7Count = monthlySchedules.filter((s: any) => s.days_until_due >= 0 && s.days_until_due <= 7).length;
+              const assignedCount = monthlySchedules.filter((s: any) => Boolean(s.assigned_volunteer_id)).length;
+
+              const filteredSchedules = monthlySchedules.filter((s: any) => {
+                if (monthlyFilterMode === "DUE_TODAY" && !s.is_due_today) return false;
+                if (monthlyFilterMode === "NEXT_7" && (s.days_until_due < 0 || s.days_until_due > 7)) return false;
+                if (monthlyFilterDay !== "ALL" && String(s.renewal_day) !== monthlyFilterDay) return false;
+                if (monthlySearch.trim()) {
+                  const q = monthlySearch.trim().toLowerCase();
+                  const hay = `${s.donor_name || ""} ${s.donor_email || ""} ${s.donor_phone || ""} ${s.cause || ""} ${s.assigned_volunteer_name || ""}`.toLowerCase();
+                  if (!hay.includes(q)) return false;
+                }
+                return true;
+              });
+
+              const handleAssignVolunteerToSchedule = async (sched: any) => {
+                const chosenVolId = assigningVolMap[sched.id] !== undefined
+                  ? assigningVolMap[sched.id]
+                  : (sched.assigned_volunteer_id ? String(sched.assigned_volunteer_id) : "");
+                const matchedVol = approvedVols.find((v: any) => String(v.id) === String(chosenVolId));
+                setSavingMonthlyActionId(sched.id);
+                try {
+                  const res = await fetch('/api/monthly-schedules', {
+                    method: 'POST',
+                    headers: getAdminAuthHeaders(),
+                    credentials: 'include',
+                    body: JSON.stringify({
+                      action: 'assign_volunteer',
+                      id: sched.id,
+                      donation_id: sched.donation_id,
+                      donor_name: sched.donor_name,
+                      donor_email: sched.donor_email,
+                      donor_phone: sched.donor_phone,
+                      amount: sched.amount,
+                      cause: sched.cause,
+                      start_date: sched.start_date,
+                      renewal_day: sched.renewal_day,
+                      volunteer_id: matchedVol ? matchedVol.id : null,
+                      volunteer_name: matchedVol ? matchedVol.name : "",
+                      volunteer_email: matchedVol ? matchedVol.email : "",
+                    }),
+                  });
+                  const data = await res.json();
+                  if (res.ok && data.success) {
+                    triggerAlert(
+                      matchedVol
+                        ? `✅ Assigned ${matchedVol.name} to WhatsApp-notify ${sched.donor_name} on every ${sched.renewal_day_label}!`
+                        : `Unassigned volunteer from ${sched.donor_name}'s monthly reminder.`
+                    );
+                    await fetchData();
+                  } else {
+                    triggerAlert(data.error || "Failed to assign volunteer.");
+                  }
+                } catch {
+                  triggerAlert("Error assigning volunteer to monthly schedule.");
+                } finally {
+                  setSavingMonthlyActionId(null);
+                }
+              };
+
+              const handleUpdateScheduleDate = async (sched: any) => {
+                const newDate = editingScheduleDateMap[sched.id] || sched.start_date;
+                if (!/^\d{4}-\d{2}-\d{2}$/.test(newDate)) {
+                  triggerAlert("Select a valid YYYY-MM-DD date.");
+                  return;
+                }
+                setSavingMonthlyActionId(`date-${sched.id}`);
+                try {
+                  const res = await fetch('/api/monthly-schedules', {
+                    method: 'POST',
+                    headers: getAdminAuthHeaders(),
+                    credentials: 'include',
+                    body: JSON.stringify({
+                      action: 'update_date',
+                      id: sched.id,
+                      donation_id: sched.donation_id,
+                      donor_name: sched.donor_name,
+                      donor_email: sched.donor_email,
+                      donor_phone: sched.donor_phone,
+                      amount: sched.amount,
+                      cause: sched.cause,
+                      start_date: newDate,
+                    }),
+                  });
+                  const data = await res.json();
+                  if (res.ok && data.success) {
+                    triggerAlert(`📅 Updated ${sched.donor_name}'s monthly date to ${newDate}.`);
+                    await fetchData();
+                  } else {
+                    triggerAlert(data.error || "Failed to update monthly date.");
+                  }
+                } catch {
+                  triggerAlert("Error updating monthly date.");
+                } finally {
+                  setSavingMonthlyActionId(null);
+                }
+              };
+
+              const handleMarkScheduleNotified = async (sched: any) => {
+                setSavingMonthlyActionId(`notify-${sched.id}`);
+                try {
+                  const res = await fetch('/api/monthly-schedules', {
+                    method: 'POST',
+                    headers: getAdminAuthHeaders(),
+                    credentials: 'include',
+                    body: JSON.stringify({
+                      action: 'mark_notified',
+                      id: sched.id,
+                      donation_id: sched.donation_id,
+                      donor_name: sched.donor_name,
+                      donor_email: sched.donor_email,
+                      donor_phone: sched.donor_phone,
+                      amount: sched.amount,
+                      cause: sched.cause,
+                      start_date: sched.start_date,
+                      renewal_day: sched.renewal_day,
+                    }),
+                  });
+                  const data = await res.json();
+                  if (res.ok && data.success) {
+                    triggerAlert(`📲 Marked ${sched.donor_name} as WhatsApp notified today!`);
+                    await fetchData();
+                  } else {
+                    triggerAlert(data.error || "Failed to mark notified.");
+                  }
+                } catch {
+                  triggerAlert("Error marking WhatsApp notification.");
+                } finally {
+                  setSavingMonthlyActionId(null);
+                }
+              };
+
+              return (
+                <div className="space-y-6 text-left">
+                  <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-zinc-900/40 p-6 rounded-2xl border border-zinc-800/80">
+                    <div>
+                      <h2 className="text-xl font-black text-white flex items-center gap-2">
+                        <span>🔁</span> Monthly Donation Dates, WhatsApp Reminders &amp; Volunteer Assignment
+                      </h2>
+                      <p className="text-xs text-zinc-400 mt-1">
+                        Track each donor&apos;s selected monthly start/renewal date, send direct WhatsApp reminders, or assign a volunteer to get notified on that exact date.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={monthlySchedulesLoading}
+                      onClick={() => fetchData()}
+                      className="px-4 py-2.5 bg-[#F3A61E] hover:bg-[#d68f12] text-black text-xs font-black uppercase rounded-xl cursor-pointer shrink-0"
+                    >
+                      {monthlySchedulesLoading ? "Refreshing..." : "🔄 Refresh Tracker"}
+                    </button>
+                  </div>
+
+                  {/* Summary Metrics */}
+                  <div className="grid gap-4 sm:grid-cols-4">
+                    <div className="p-4 bg-zinc-900/60 border border-zinc-800 rounded-2xl">
+                      <span className="text-[10px] font-black uppercase text-zinc-400 block">Total Subscribers</span>
+                      <span className="text-2xl font-black text-white mt-1 block">{monthlySchedules.length}</span>
+                    </div>
+                    <div className="p-4 bg-emerald-950/35 border border-emerald-500/35 rounded-2xl">
+                      <span className="text-[10px] font-black uppercase text-emerald-300 block">🔔 Due Today</span>
+                      <span className="text-2xl font-black text-[#52c47c] mt-1 block">{dueTodayCount}</span>
+                    </div>
+                    <div className="p-4 bg-amber-950/30 border border-amber-500/30 rounded-2xl">
+                      <span className="text-[10px] font-black uppercase text-amber-300 block">⏳ Next 7 Days</span>
+                      <span className="text-2xl font-black text-[#F3A61E] mt-1 block">{dueNext7Count}</span>
+                    </div>
+                    <div className="p-4 bg-blue-950/30 border border-blue-500/30 rounded-2xl">
+                      <span className="text-[10px] font-black uppercase text-blue-300 block">👤 Volunteer Assigned</span>
+                      <span className="text-2xl font-black text-blue-300 mt-1 block">{assignedCount}</span>
+                    </div>
+                  </div>
+
+                  {/* Filters Bar */}
+                  <div className="flex flex-wrap items-center justify-between gap-3 bg-zinc-900/40 p-4 rounded-2xl border border-zinc-800">
+                    <div className="flex flex-wrap items-center gap-2">
+                      {([
+                        { id: "ALL", label: `All (${monthlySchedules.length})` },
+                        { id: "DUE_TODAY", label: `🔔 Due Today (${dueTodayCount})` },
+                        { id: "NEXT_7", label: `⏳ Next 7 Days (${dueNext7Count})` },
+                      ] as const).map((f) => (
+                        <button
+                          key={f.id}
+                          type="button"
+                          onClick={() => setMonthlyFilterMode(f.id)}
+                          className={`px-3 py-1.5 rounded-xl text-xs font-black border cursor-pointer ${
+                            monthlyFilterMode === f.id
+                              ? "bg-[#1E4D2B] text-white border-[#52c47c]"
+                              : "bg-zinc-950 text-zinc-400 border-zinc-800"
+                          }`}
+                        >
+                          {f.label}
+                        </button>
+                      ))}
+                      <select
+                        value={monthlyFilterDay}
+                        onChange={(e) => setMonthlyFilterDay(e.target.value)}
+                        className="px-3 py-1.5 bg-zinc-950 border border-zinc-800 rounded-xl text-xs text-white cursor-pointer"
+                      >
+                        <option value="ALL">Every Day (1st – 31st)</option>
+                        {Array.from({ length: 31 }, (_, i) => String(i + 1)).map((d) => (
+                          <option key={d} value={d}>Day {d} of Month</option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <input
+                      type="text"
+                      value={monthlySearch}
+                      onChange={(e) => setMonthlySearch(e.target.value)}
+                      placeholder="🔍 Search donor, email, phone, volunteer..."
+                      className="px-3.5 py-2 bg-zinc-950 border border-zinc-800 rounded-xl text-xs text-white w-64"
+                    />
+                  </div>
+
+                  {filteredSchedules.length === 0 ? (
+                    <div className="p-10 text-center border border-dashed border-zinc-800 rounded-2xl text-xs text-zinc-400">
+                      No monthly donation subscriptions match your filter yet.
+                    </div>
+                  ) : (
+                    <div className="space-y-3">
+                      {filteredSchedules.map((sched: any) => {
+                        const selectedVolId =
+                          assigningVolMap[sched.id] !== undefined
+                            ? assigningVolMap[sched.id]
+                            : (sched.assigned_volunteer_id ? String(sched.assigned_volunteer_id) : "");
+                        const editDateVal = editingScheduleDateMap[sched.id] ?? sched.start_date;
+
+                        return (
+                          <div
+                            key={sched.id}
+                            className={`p-5 rounded-2xl border flex flex-col xl:flex-row xl:items-center justify-between gap-4 ${
+                              sched.is_due_today
+                                ? "bg-emerald-950/25 border-emerald-500/45"
+                                : "bg-zinc-900/45 border-zinc-800"
+                            }`}
+                          >
+                            <div className="space-y-1.5 min-w-0">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="text-sm font-black text-white">{sched.donor_name}</span>
+                                <span className="px-2 py-0.5 rounded bg-[#F3A61E]/20 text-[#F3A61E] text-[10px] font-black">
+                                  {sched.amount}/mo
+                                </span>
+                                <span className="px-2 py-0.5 rounded bg-blue-500/15 text-blue-300 text-[10px] font-black">
+                                  Every {sched.renewal_day_label}
+                                </span>
+                                {sched.is_due_today ? (
+                                  <span className="px-2 py-0.5 rounded bg-emerald-500 text-black text-[10px] font-black animate-pulse">
+                                    🔔 DUE TODAY
+                                  </span>
+                                ) : (
+                                  <span className="px-2 py-0.5 rounded bg-zinc-800 text-zinc-300 text-[10px] font-bold">
+                                    Next: {sched.next_due_date} ({sched.days_until_due}d)
+                                  </span>
+                                )}
+                                {sched.notified_today && (
+                                  <span className="px-2 py-0.5 rounded bg-emerald-950/70 text-[#52c47c] border border-emerald-500/40 text-[10px] font-black">
+                                    ✓ Notified Today
+                                  </span>
+                                )}
+                              </div>
+                              <p className="text-[11px] text-zinc-400">
+                                {sched.cause} • {sched.donor_email || "No email"} • 📞 {sched.donor_phone || "No phone"}
+                              </p>
+                              <div className="flex flex-wrap items-center gap-2 pt-1">
+                                <span className="text-[10px] font-bold text-zinc-400">Selected Start Date:</span>
+                                <input
+                                  type="date"
+                                  value={editDateVal}
+                                  onChange={(e) =>
+                                    setEditingScheduleDateMap((prev) => ({ ...prev, [sched.id]: e.target.value }))
+                                  }
+                                  style={{ colorScheme: "dark" }}
+                                  className="px-2.5 py-1 bg-zinc-950 border border-zinc-800 rounded-lg text-[11px] text-white [color-scheme:dark]"
+                                />
+                                {editDateVal !== sched.start_date && (
+                                  <button
+                                    type="button"
+                                    disabled={savingMonthlyActionId === `date-${sched.id}`}
+                                    onClick={() => handleUpdateScheduleDate(sched)}
+                                    className="px-2.5 py-1 rounded-lg bg-[#F3A61E] text-black text-[10px] font-black cursor-pointer"
+                                  >
+                                    {savingMonthlyActionId === `date-${sched.id}` ? "..." : "Save Date"}
+                                  </button>
+                                )}
+                                {sched.assigned_volunteer_name && (
+                                  <span className="text-[10px] text-emerald-300 font-bold">
+                                    👤 Assigned: {sched.assigned_volunteer_name}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+
+                            <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-2 shrink-0">
+                              {/* Assign Volunteer Selector */}
+                              <div className="flex items-center gap-1.5">
+                                <select
+                                  value={selectedVolId}
+                                  onChange={(e) =>
+                                    setAssigningVolMap((prev) => ({ ...prev, [sched.id]: e.target.value }))
+                                  }
+                                  className="px-2.5 py-2 bg-zinc-950 border border-zinc-800 rounded-xl text-[11px] text-white min-w-[170px]"
+                                >
+                                  <option value="">-- Assign Volunteer --</option>
+                                  {approvedVols.map((v: any) => (
+                                    <option key={v.id} value={String(v.id)}>
+                                      {v.name} ({v.ngo_role || "Volunteer"})
+                                    </option>
+                                  ))}
+                                </select>
+                                <button
+                                  type="button"
+                                  disabled={savingMonthlyActionId === sched.id}
+                                  onClick={() => handleAssignVolunteerToSchedule(sched)}
+                                  className="px-3 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-[11px] font-black cursor-pointer whitespace-nowrap"
+                                >
+                                  {savingMonthlyActionId === sched.id ? "..." : "Assign Task"}
+                                </button>
+                              </div>
+
+                              {/* Direct WhatsApp Notify + Mark Notified */}
+                              <div className="flex items-center gap-1.5">
+                                <a
+                                  href={sched.waLink}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  onClick={() => handleMarkScheduleNotified(sched)}
+                                  className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-black shadow flex items-center gap-1 whitespace-nowrap"
+                                >
+                                  <span>📲 Send WhatsApp</span>
+                                </a>
+                                {!sched.notified_today && (
+                                  <button
+                                    type="button"
+                                    disabled={savingMonthlyActionId === `notify-${sched.id}`}
+                                    onClick={() => handleMarkScheduleNotified(sched)}
+                                    className="px-3 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-[11px] font-bold cursor-pointer whitespace-nowrap"
+                                  >
+                                    ✓ Mark Notified
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               );
             })()}

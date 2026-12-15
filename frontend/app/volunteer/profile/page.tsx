@@ -184,6 +184,51 @@ export default function VolunteerProfilePage() {
   const [leaveReason, setLeaveReason] = useState("");
   const [submittingLeave, setSubmittingLeave] = useState(false);
   const [leaveFeedbackMsg, setLeaveFeedbackMsg] = useState("");
+  const [monthlySchedules, setMonthlySchedules] = useState<any[]>([]);
+  const [markingMonthlyNotifiedId, setMarkingMonthlyNotifiedId] = useState<string | null>(null);
+
+  const fetchMonthlySchedules = async () => {
+    try {
+      const res = await fetch('/api/monthly-schedules', { cache: 'no-store', credentials: 'include' });
+      if (res.ok) {
+        const data = await res.json();
+        if (data.success && Array.isArray(data.schedules)) {
+          setMonthlySchedules(data.schedules);
+        }
+      }
+    } catch (e) {
+      console.error("Error loading assigned monthly schedules:", e);
+    }
+  };
+
+  const handleMarkMonthlyReminderNotified = async (sched: any) => {
+    setMarkingMonthlyNotifiedId(sched.id);
+    try {
+      const res = await fetch('/api/monthly-schedules', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({
+          action: 'mark_notified',
+          id: sched.id,
+          donation_id: sched.donation_id,
+          donor_name: sched.donor_name,
+          donor_email: sched.donor_email,
+          donor_phone: sched.donor_phone,
+          amount: sched.amount,
+          cause: sched.cause,
+          start_date: sched.start_date,
+          renewal_day: sched.renewal_day,
+        }),
+      });
+      if (res.ok) {
+        await fetchMonthlySchedules();
+      }
+    } catch {}
+    finally {
+      setMarkingMonthlyNotifiedId(null);
+    }
+  };
 
   const fetchTasks = async (volId: number, email?: string) => {
     try {
@@ -395,6 +440,7 @@ export default function VolunteerProfilePage() {
           fetchTasks(vol.id, vol.email);
           fetchVolunteerDonations(vol.email, vol.phone, vol.name);
           fetchEventsAndLeaves(vol);
+          fetchMonthlySchedules();
         } else {
           setIsLoggedIn(false);
           setVolunteer(null);
@@ -497,7 +543,8 @@ export default function VolunteerProfilePage() {
         window.dispatchEvent(new Event("user_avatar_update"));
         setVolunteer(data.volunteer);
         setIsLoggedIn(true);
-        fetchTasks(data.volunteer.id);
+        fetchTasks(data.volunteer.id, data.volunteer.email);
+        fetchMonthlySchedules();
       } else {
         setLoginError(data.error || "Failed to access profile.");
       }
@@ -839,6 +886,80 @@ export default function VolunteerProfilePage() {
             </div>
           )}
 
+          {/* 🔔 Same-Date Monthly Donation WhatsApp Reminder Notifications (Assigned by Admin + Own Due) */}
+          {(() => {
+            const assignedDueToday = monthlySchedules.filter(
+              (s) => s.is_assigned_task && s.is_due_today && !s.notified_today
+            );
+            const ownDueToday = monthlySchedules.filter(
+              (s) => s.is_own_subscription && s.is_due_today
+            );
+            if (assignedDueToday.length === 0 && ownDueToday.length === 0) return null;
+            return (
+              <div className="mb-6 space-y-3">
+                {assignedDueToday.map((s) => (
+                  <div
+                    key={`due-${s.id}`}
+                    className="p-4 sm:p-5 rounded-2xl bg-gradient-to-r from-amber-500/20 via-emerald-950/40 to-zinc-900 border-2 border-[#F3A61E]/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-lg"
+                  >
+                    <div>
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#F3A61E] text-black text-[10px] font-black uppercase tracking-wider mb-1">
+                        🔔 Monthly Donation WhatsApp Task Due Today ({s.renewal_day_label})
+                      </span>
+                      <h3 className="text-sm font-black text-white">
+                        Notify {s.donor_name} on WhatsApp for {s.amount} Monthly Donation
+                      </h3>
+                      <p className="text-xs text-zinc-300 mt-0.5">
+                        Admin assigned you to message <strong>{s.donor_name}</strong> ({s.donor_phone || s.donor_email}) today ({s.next_due_date}) for <strong>{s.cause}</strong>.
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <a
+                        href={s.waLink}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={() => handleMarkMonthlyReminderNotified(s)}
+                        className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black rounded-xl shadow flex items-center gap-1.5"
+                      >
+                        <span>📲 Notify User on WhatsApp</span>
+                      </a>
+                      <button
+                        type="button"
+                        disabled={markingMonthlyNotifiedId === s.id}
+                        onClick={() => handleMarkMonthlyReminderNotified(s)}
+                        className="px-3 py-2.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-zinc-200 text-xs font-bold border border-zinc-700 cursor-pointer"
+                      >
+                        {markingMonthlyNotifiedId === s.id ? "..." : "✓ Mark Notified"}
+                      </button>
+                    </div>
+                  </div>
+                ))}
+
+                {ownDueToday.map((s) => (
+                  <div
+                    key={`own-${s.id}`}
+                    className="p-4 rounded-2xl bg-emerald-950/40 border border-emerald-500/50 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                  >
+                    <div>
+                      <span className="text-[10px] font-black uppercase tracking-wider text-[#52c47c]">
+                        🌸 Your Monthly Donation Date Today ({s.renewal_day_label})
+                      </span>
+                      <p className="text-xs font-bold text-white mt-0.5">
+                        Your monthly contribution of {s.amount} ({s.cause}) is scheduled for renewal today ({s.next_due_date}).
+                      </p>
+                    </div>
+                    <a
+                      href={`/donate-monthly?amount=${String(s.amount || "200").replace(/[^0-9]/g, "")}`}
+                      className="px-4 py-2 rounded-xl bg-[#1E4D2B] text-white text-xs font-black shrink-0 text-center"
+                    >
+                      Renew Monthly Gift ↗
+                    </a>
+                  </div>
+                ))}
+              </div>
+            );
+          })()}
+
           <AnimatePresence mode="wait">
             {!isEditing ? (
 
@@ -1133,6 +1254,84 @@ export default function VolunteerProfilePage() {
                     "{volunteer?.motivation || 'N/A'}"
                   </p>
                 </div>
+
+                {/* Assigned Monthly Donor WhatsApp Reminders */}
+                {monthlySchedules.some((s) => s.is_assigned_task) && (
+                  <div className="border-t border-zinc-800/80 pt-6 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h3 className="text-sm font-black uppercase tracking-wider text-[#F3A61E] flex items-center gap-2">
+                        <span>🔁</span> Assigned Monthly Donor WhatsApp Reminders
+                      </h3>
+                      <span className="text-[11px] text-zinc-400">
+                        You are notified on each donor&apos;s monthly date
+                      </span>
+                    </div>
+                    <div className="space-y-2.5">
+                      {monthlySchedules
+                        .filter((s) => s.is_assigned_task)
+                        .map((s) => (
+                          <div
+                            key={s.id}
+                            className={`p-4 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                              s.is_due_today
+                                ? "bg-emerald-950/30 border-emerald-500/45"
+                                : "bg-zinc-950/60 border-zinc-800"
+                            }`}
+                          >
+                            <div>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="text-sm font-bold text-white">{s.donor_name}</span>
+                                <span className="px-2 py-0.5 rounded bg-[#F3A61E]/20 text-[#F3A61E] text-[10px] font-black">
+                                  {s.amount}/mo
+                                </span>
+                                <span className="px-2 py-0.5 rounded bg-blue-500/15 text-blue-300 text-[10px] font-black">
+                                  Every {s.renewal_day_label}
+                                </span>
+                                {s.is_due_today ? (
+                                  <span className="px-2 py-0.5 rounded bg-emerald-500 text-black text-[10px] font-black">
+                                    🔔 DUE TODAY
+                                  </span>
+                                ) : (
+                                  <span className="px-2 py-0.5 rounded bg-zinc-800 text-zinc-300 text-[10px] font-bold">
+                                    Next: {s.next_due_date} ({s.days_until_due}d)
+                                  </span>
+                                )}
+                                {s.notified_today && (
+                                  <span className="px-2 py-0.5 rounded bg-emerald-950/60 text-[#52c47c] text-[10px] font-black">
+                                    ✓ Notified Today
+                                  </span>
+                                )}
+                              </div>
+                              <p className="text-[11px] text-zinc-400 mt-1">
+                                {s.cause} • 📞 {s.donor_phone || s.donor_email || "No contact"} • Start: {s.start_date}
+                              </p>
+                            </div>
+                            <div className="flex items-center gap-2 shrink-0">
+                              <a
+                                href={s.waLink}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                onClick={() => handleMarkMonthlyReminderNotified(s)}
+                                className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-black"
+                              >
+                                📲 WhatsApp Donor
+                              </a>
+                              {!s.notified_today && (
+                                <button
+                                  type="button"
+                                  disabled={markingMonthlyNotifiedId === s.id}
+                                  onClick={() => handleMarkMonthlyReminderNotified(s)}
+                                  className="px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-700 text-zinc-200 text-[11px] font-bold cursor-pointer"
+                                >
+                                  {markingMonthlyNotifiedId === s.id ? "..." : "✓ Mark Done"}
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                    </div>
+                  </div>
+                )}
 
                 {/* Tasks List */}
                 <div className="border-t border-zinc-800/80 pt-6 space-y-4">

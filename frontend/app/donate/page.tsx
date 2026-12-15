@@ -39,6 +39,9 @@ function DonateCheckoutPageContent() {
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
   const [address, setAddress] = useState("");
+  const [monthlyStartDate, setMonthlyStartDate] = useState<string>(
+    () => (searchParams?.get("start_date") || new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" })).slice(0, 10)
+  );
 
   useEffect(() => {
     if (isSessionExpired()) {
@@ -447,6 +450,11 @@ function DonateCheckoutPageContent() {
           isAnonymous,
           printedName,
           deliveryDate,
+          monthlyStartDate:
+            searchParams?.get("type") === "monthly" ||
+            localCart.some((it: any) => String(it.frequency || it.title || "").toLowerCase().includes("monthly"))
+              ? monthlyStartDate
+              : "",
           customPhotoUrl,
           videoWish,
           instagramId,
@@ -593,6 +601,11 @@ function DonateCheckoutPageContent() {
           isAnonymous,
           printedName,
           deliveryDate,
+          monthlyStartDate:
+            searchParams?.get("type") === "monthly" ||
+            localCart.some((it: any) => String(it.frequency || it.title || "").toLowerCase().includes("monthly"))
+              ? monthlyStartDate
+              : "",
           customPhotoUrl,
           videoWish,
           instagramId,
@@ -1330,9 +1343,31 @@ function DonateCheckoutPageContent() {
                 Donation Summary
               </h2>
 
-              {searchParams?.get("type") === "monthly" && (
-                <div className="mb-4 p-3 bg-amber-500/10 border border-amber-500/30 rounded-xl flex items-center gap-2 text-xs font-black text-amber-500">
-                  <span>🔁 Monthly Recurring Subscription</span>
+              {(searchParams?.get("type") === "monthly" ||
+                localCart.some((it) => String(it.frequency || it.title || "").toLowerCase().includes("monthly"))) && (
+                <div className="mb-4 p-3.5 bg-amber-500/10 border border-amber-500/30 rounded-xl space-y-2 text-xs">
+                  <div className="flex items-center justify-between gap-2 font-black text-amber-500">
+                    <span>🔁 Monthly Recurring Subscription</span>
+                    <span className="text-[10px]">
+                      Day {parseInt(monthlyStartDate.split("-")[2] || "1", 10)} / month
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="text-[10px] font-bold text-gray-600 dark:text-zinc-300 uppercase">
+                      Start / Renewal Date:
+                    </label>
+                    <input
+                      type="date"
+                      value={monthlyStartDate}
+                      onChange={(e) => setMonthlyStartDate(e.target.value)}
+                      onClick={(e) => {
+                        try {
+                          (e.currentTarget as HTMLInputElement & { showPicker?: () => void }).showPicker?.();
+                        } catch {}
+                      }}
+                      className="px-2.5 py-1 bg-white dark:bg-zinc-900 border border-amber-500/40 rounded-lg text-xs font-bold text-gray-900 dark:text-white cursor-pointer"
+                    />
+                  </div>
                 </div>
               )}
 

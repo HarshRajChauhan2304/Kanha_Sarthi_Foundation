@@ -171,12 +171,36 @@ export async function POST(request: Request) {
     const livesCount = Math.round(welfareTotal / 50);
     const studyKitsCount = Math.round(studyKitTotal / 150);
 
+    const isMonthlyOrder =
+      Boolean(body.monthlyStartDate) ||
+      (Array.isArray(localCart) &&
+        localCart.some((it: any) =>
+          `${it?.frequency || ''} ${it?.title || ''} ${it?.category || ''}`.toLowerCase().includes('monthly')
+        ));
+    const cleanMonthlyStartDate = isMonthlyOrder
+      ? (
+          body.monthlyStartDate && /^\d{4}-\d{2}-\d{2}$/.test(String(body.monthlyStartDate).slice(0, 10))
+            ? String(body.monthlyStartDate).slice(0, 10)
+            : new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
+        )
+      : '';
+    const monthlyRenewalDay = cleanMonthlyStartDate
+      ? parseInt(cleanMonthlyStartDate.split('-')[2], 10) || 1
+      : null;
+
     const metadata = {
       birthday: birthdayCount,
       meals: mealsCount,
       lives: livesCount,
       studykit: studyKitsCount,
       total: numericAmount,
+      monthly_schedule: cleanMonthlyStartDate
+        ? {
+            startDate: cleanMonthlyStartDate,
+            renewalDay: monthlyRenewalDay,
+            status: 'Active',
+          }
+        : null,
       marketing: {
         receiveMarketing: !!body.receiveMarketing,
         marketingPhone: body.receiveMarketing ? sanitizeString(body.marketingPhone || '', 30) : '',
@@ -223,7 +247,7 @@ export async function POST(request: Request) {
       donation_for: productTitles || 'General Support',
       is_anonymous: !!body.isAnonymous,
       printed_name: body.isAnonymous ? '' : sanitizeString(body.printedName || '', 120),
-      delivery_date: body.isAnonymous ? '' : sanitizeString(body.deliveryDate || '', 40),
+      delivery_date: body.isAnonymous ? '' : sanitizeString(body.deliveryDate || cleanMonthlyStartDate || '', 40),
       photo_url: body.isAnonymous
         ? cleanScreenshot
         : sanitizeString(body.customPhotoUrl || cleanScreenshot || '', 2000),

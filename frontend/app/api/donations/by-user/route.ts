@@ -1,7 +1,6 @@
 import { NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabase';
-import { getFallbackPath } from '@/lib/db-fallback';
-import fs from 'fs';
+import { getResilientData } from '@/lib/db-fallback';
 import { requireAuth } from '@/lib/rbac';
 import { logAuditEvent } from '@/lib/audit-logger';
 import { getClientIp } from '@/lib/rate-limiter';
@@ -48,7 +47,6 @@ export async function GET(request: Request) {
     }
 
     let allDonations: any[] = [];
-    let useFallback = false;
 
     try {
       const { data, error } = await supabaseAdmin
@@ -56,25 +54,23 @@ export async function GET(request: Request) {
         .select('*')
         .order('id', { ascending: false });
 
-      if (error || !data) {
-        useFallback = true;
-      } else {
-        allDonations = data;
+      if (!error && Array.isArray(data)) {
+        allDonations = [...data];
       }
-    } catch (err) {
-      useFallback = true;
-    }
+    } catch (_) {}
 
-    if (useFallback || allDonations.length === 0) {
-      try {
-        const fallbackPath = getFallbackPath('donations.json');
-        if (fs.existsSync(fallbackPath)) {
-          const fileContent = fs.readFileSync(fallbackPath, 'utf-8');
-          allDonations = JSON.parse(fileContent);
+    try {
+      const resRows = await getResilientData<any[]>('donations.json', []);
+      if (Array.isArray(resRows)) {
+        const seen = new Set(allDonations.map((d) => String(d.id)));
+        for (const r of resRows) {
+          if (r && !seen.has(String(r.id))) {
+            allDonations.push(r);
+          }
         }
-      } catch (e) {
-        console.error("Failed to read fallback donations.json:", e);
       }
+    } catch (e) {
+      console.error("Failed to read resilient donations.json:", e);
     }
 
     // Filter matching donations

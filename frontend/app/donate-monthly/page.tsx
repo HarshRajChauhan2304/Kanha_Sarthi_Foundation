@@ -73,6 +73,9 @@ export default function DonateMonthlyPage() {
 
   // Duration Months: 1, 2, 6, 12, or custom increased months
   const [durationMonths, setDurationMonths] = useState<number>(1);
+  const [monthlyStartDate, setMonthlyStartDate] = useState<string>(() =>
+    new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" })
+  );
 
   // Monthly base amount: Education = 200, Healthcare = 500, Food = 500
   const [monthlyAmount, setMonthlyAmount] = useState<number>(200);
@@ -183,6 +186,7 @@ export default function DonateMonthlyPage() {
       amount: String(totalAmount),
       monthly_rate: String(monthlyAmount),
       months: String(durationMonths),
+      start_date: monthlyStartDate,
       category: activeCategory.name,
       type: "monthly",
       name: donorName.trim(),
@@ -477,6 +481,35 @@ export default function DonateMonthlyPage() {
                 <span>✨</span>
                 <span>{currentImpactNote}</span>
               </div>
+            </div>
+
+            {/* ======================================================== */}
+            {/* MONTHLY START & RENEWAL DATE PICKER */}
+            {/* ======================================================== */}
+            <div className="p-2.5 sm:p-3 bg-emerald-50/60 dark:bg-zinc-900/70 border border-emerald-200/80 dark:border-zinc-800 rounded-xl space-y-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-1">
+                <label className="text-[10px] sm:text-[11px] font-black uppercase tracking-wider text-[#1E4D2B] dark:text-emerald-400">
+                  📅 Monthly Donation Start &amp; Renewal Date *
+                </label>
+                <span className="text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                  Repeats every month on day {parseInt(monthlyStartDate.split("-")[2] || "1", 10)}
+                </span>
+              </div>
+              <input
+                type="date"
+                required
+                value={monthlyStartDate}
+                onChange={(e) => setMonthlyStartDate(e.target.value)}
+                onClick={(e) => {
+                  try {
+                    (e.currentTarget as HTMLInputElement & { showPicker?: () => void }).showPicker?.();
+                  } catch {}
+                }}
+                className="w-full px-3 py-2 bg-white dark:bg-zinc-950 border border-emerald-200 dark:border-zinc-700 rounded-lg text-xs font-bold text-zinc-900 dark:text-white cursor-pointer"
+              />
+              <p className="text-[10px] text-zinc-600 dark:text-zinc-400 leading-snug">
+                Aapki profile aur WhatsApp reminder har month isi selected date ko automatically dikhega.
+              </p>
             </div>
 
             {/* Donor Information Input Fields (2-column on desktop for compact height) */}

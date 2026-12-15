@@ -3,6 +3,13 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { motion, AnimatePresence } from 'framer-motion';
 import { isSessionExpired, clearAllSessions, verifyServerSession } from "@/lib/session";
+import {
+  formatDisplayDate,
+  formatOrdinalDay,
+  getMonthlyCycleInfo,
+  isMonthlyDonationRecord,
+  normalizeStartDateFromDonation,
+} from "@/lib/monthly-subscriptions";
 
 import DonorDeliveryPopup from "@/components/DonorDeliveryPopup";
 import BirthdayWishModal from "@/components/BirthdayWishModal";
@@ -41,6 +48,7 @@ export default function UserProfilePage() {
   const [showBirthdayModal, setShowBirthdayModal] = useState(false);
   const [isBirthdayToday, setIsBirthdayToday] = useState(false);
   const [activeMonthlyDonation, setActiveMonthlyDonation] = useState<any | null>(null);
+  const [activeMonthlySchedule, setActiveMonthlySchedule] = useState<any | null>(null);
   const [isMonthlyRenewalDue, setIsMonthlyRenewalDue] = useState(false);
   
   // Form input binding states
@@ -146,25 +154,47 @@ export default function UserProfilePage() {
           console.error("Error fetching completed tasks:", e);
         }
 
+        // Also check server monthly schedules (respects Admin-adjusted dates & exact start_date)
+        let serverMonthlyMatch: any = null;
+        try {
+          const msRes = await fetch('/api/monthly-schedules', { credentials: 'include', cache: 'no-store' });
+          if (msRes.ok) {
+            const msData = await msRes.json();
+            if (msData.success && Array.isArray(msData.schedules) && msData.schedules.length > 0) {
+              serverMonthlyMatch = msData.schedules.find((s: any) => s.is_due_today) || msData.schedules[0];
+              setActiveMonthlySchedule(serverMonthlyMatch);
+              if (serverMonthlyMatch.is_due_today) {
+                setIsMonthlyRenewalDue(true);
+              }
+            }
+          }
+        } catch {}
+
         const res = await fetch(`/api/donations/by-user?email=${encodeURIComponent(storedEmail)}`, { credentials: 'include', cache: 'no-store' });
         if (res.ok && res.headers.get("content-type")?.includes("application/json")) {
           const data = await res.json();
           if (data.success && Array.isArray(data.donations) && data.donations.length > 0) {
-            const monthlyRecord = data.donations.find((d: any) => {
-              const text = `${d.donation_for || ''} ${d.title || ''}`.toLowerCase();
-              return text.includes("monthly") || text.includes("subscription") || text.includes("recurring");
-            });
+            const monthlyRecord = data.donations.find((d: any) => isMonthlyDonationRecord(d));
 
             if (monthlyRecord) {
               setActiveMonthlyDonation(monthlyRecord);
-              const now = new Date();
-              let subDay = now.getDate();
-              if (monthlyRecord.created_at) {
-                const cDate = new Date(monthlyRecord.created_at);
-                if (!isNaN(cDate.getTime())) subDay = cDate.getDate();
-              }
-              if (subDay === now.getDate()) {
-                setIsMonthlyRenewalDue(true);
+              if (!serverMonthlyMatch) {
+                const derivedStart = normalizeStartDateFromDonation(monthlyRecord);
+                const cycle = getMonthlyCycleInfo(derivedStart);
+                setActiveMonthlySchedule({
+                  donor_name: monthlyRecord.name,
+                  amount: monthlyRecord.amount,
+                  cause: monthlyRecord.donation_for || 'Monthly Giving',
+                  start_date: cycle.startDate,
+                  renewal_day: cycle.renewalDay,
+                  renewal_day_label: formatOrdinalDay(cycle.renewalDay),
+                  next_due_date: cycle.nextDueDate,
+                  is_due_today: cycle.isDueToday,
+                  days_until_due: cycle.daysUntilDue,
+                });
+                if (cycle.isDueToday) {
+                  setIsMonthlyRenewalDue(true);
+                }
               }
             }
 
@@ -390,7 +420,7 @@ export default function UserProfilePage() {
         )}
 
         {/* 🔁 Monthly Subscription Renewal Due Banner */}
-        {isMonthlyRenewalDue && activeMonthlyDonation && (
+        {isMonthlyRenewalDue && (activeMonthlySchedule || activeMonthlyDonation) && (
           <motion.div
             initial={{ opacity: 0, y: -10 }}
             animate={{ opacity: 1, y: 0 }}
@@ -399,29 +429,37 @@ export default function UserProfilePage() {
             <div className="flex flex-col sm:flex-row items-center justify-between gap-4">
               <div className="flex items-center gap-4 text-left">
                 <div className="w-14 h-14 rounded-2xl bg-[#1E4D2B] border border-emerald-500/40 flex items-center justify-center text-2xl shrink-0 shadow-lg shadow-emerald-900/30">
-                  🔁
+                  🔔
                 </div>
                 <div>
                   <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-500/30 text-emerald-300 text-[10px] font-black uppercase tracking-wider mb-1">
-                    <span>🌸 Monthly Support Renewal Due</span>
+                    <span>
+                      🌸 Monthly Donation Reminder ({activeMonthlySchedule?.renewal_day_label || "Today"} •{" "}
+                      {formatDisplayDate(activeMonthlySchedule?.next_due_date)})
+                    </span>
                   </div>
                   <h3 className="text-base sm:text-lg font-black text-gray-950 dark:text-white">
-                    Namaste {name}! Your monthly support is due today.
+                    Namaste {name}! Aaj aapki Monthly Donation Date hai.
                   </h3>
                   <p className="text-xs text-gray-600 dark:text-zinc-300 mt-0.5 leading-snug">
-                    Your monthly contribution of <strong>{activeMonthlyDonation.amount}</strong> for <strong>{activeMonthlyDonation.donation_for || 'Monthly Giving'}</strong> keeps hope and nourishment alive for innocent children.
+                    Your scheduled monthly contribution of{" "}
+                    <strong>{activeMonthlySchedule?.amount || activeMonthlyDonation?.amount}</strong> for{" "}
+                    <strong>
+                      {activeMonthlySchedule?.cause || activeMonthlyDonation?.donation_for || "Monthly Giving"}
+                    </strong>{" "}
+                    (started {formatDisplayDate(activeMonthlySchedule?.start_date)}) is due today.
                   </p>
                 </div>
               </div>
               <div className="flex items-center gap-2.5 shrink-0 w-full sm:w-auto">
                 <a
-                  href={`/donate-monthly?amount=${(activeMonthlyDonation.amount || '').replace(/[^0-9]/g, '') || '200'}`}
+                  href={`/donate-monthly?amount=${((activeMonthlySchedule?.amount || activeMonthlyDonation?.amount) || "").replace(/[^0-9]/g, "") || "200"}`}
                   className="flex-1 sm:flex-none px-4 py-2.5 rounded-xl bg-[#1E4D2B] hover:bg-[#15381E] text-white font-black text-xs uppercase tracking-wider shadow-md hover:scale-105 active:scale-95 transition-all text-center border border-emerald-500/40"
                 >
-                  Renew Donation ({activeMonthlyDonation.amount}) 🌸
+                  Renew Donation ({activeMonthlySchedule?.amount || activeMonthlyDonation?.amount}) 🌸
                 </a>
                 <a
-                  href={`https://api.whatsapp.com/send?phone=9182587765159&text=${encodeURIComponent(`🌸 Namaste Kanha Sarthi Foundation, today is my monthly donation renewal day (${activeMonthlyDonation.amount}). I would like to renew my monthly subscription!`)}`}
+                  href={`https://api.whatsapp.com/send?phone=918287765159&text=${encodeURIComponent(`🌸 Namaste Kanha Sarthi Foundation, today is my monthly donation renewal day (${activeMonthlySchedule?.amount || activeMonthlyDonation?.amount}). I would like to renew my monthly subscription!`)}`}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="px-3.5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-md transition-all flex items-center gap-1.5 shrink-0"
@@ -432,6 +470,30 @@ export default function UserProfilePage() {
               </div>
             </div>
           </motion.div>
+        )}
+
+        {/* Upcoming Monthly Schedule Info Strip (when subscribed, even before renewal day) */}
+        {!isMonthlyRenewalDue && activeMonthlySchedule && (
+          <div className="mb-6 p-4 rounded-2xl bg-emerald-950/15 dark:bg-emerald-950/30 border border-emerald-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-left">
+            <div className="space-y-0.5">
+              <span className="text-[10px] font-black uppercase tracking-wider text-emerald-700 dark:text-[#52c47c]">
+                🔁 Active Monthly Donation Schedule ({activeMonthlySchedule.amount})
+              </span>
+              <p className="text-xs font-bold text-gray-800 dark:text-zinc-200">
+                Started: {formatDisplayDate(activeMonthlySchedule.start_date)} • Next Monthly Date:{" "}
+                <span className="text-[#1E4D2B] dark:text-[#52c47c]">
+                  {formatDisplayDate(activeMonthlySchedule.next_due_date)}
+                </span>{" "}
+                ({activeMonthlySchedule.days_until_due} days left)
+              </p>
+            </div>
+            <a
+              href={`/donate-monthly?amount=${String(activeMonthlySchedule.amount || "200").replace(/[^0-9]/g, "")}`}
+              className="px-3.5 py-2 rounded-xl bg-[#1E4D2B] text-white text-[11px] font-black self-start sm:self-center shrink-0"
+            >
+              Manage / Renew ↗
+            </a>
+          </div>
         )}
 
         {/* Profile/Donation Grid */}
